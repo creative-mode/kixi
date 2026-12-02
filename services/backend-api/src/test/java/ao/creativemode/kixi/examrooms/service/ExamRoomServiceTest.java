@@ -262,6 +262,35 @@ class ExamRoomServiceTest {
     }
 
     @Test
+    void joiningWithoutAnActiveLinkToTheRoomClassIsForbidden() {
+        ExamRoomParticipant participant = participant(20L, 42L);
+        ExamRoom room = room(20L, ExamRoomStatus.OPEN);
+        room.setClassId(3L);
+        when(rooms.findById(20L)).thenReturn(Mono.just(room));
+        when(participants.findByExamRoomIdAndAccountId(20L, 42L)).thenReturn(Mono.just(participant));
+        when(enrollments.findAllByClassIdAndDeletedAtIsNull(3L)).thenReturn(Flux.just(
+                new ao.creativemode.kixi.institutions.model.Enrollment(99L, 3L, 1L)));
+
+        StepVerifier.create(service.join(20L, 42L))
+                .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                        .isEqualTo(HttpStatus.FORBIDDEN))
+                .verify();
+    }
+
+    @Test
+    void joiningWithAnActiveLinkToTheRoomClassSucceeds() {
+        ExamRoomParticipant participant = participant(20L, 42L);
+        ExamRoom room = room(20L, ExamRoomStatus.OPEN);
+        room.setClassId(3L);
+        when(rooms.findById(20L)).thenReturn(Mono.just(room));
+        when(participants.findByExamRoomIdAndAccountId(20L, 42L)).thenReturn(Mono.just(participant));
+        when(enrollments.findAllByClassIdAndDeletedAtIsNull(3L)).thenReturn(Flux.just(
+                new ao.creativemode.kixi.institutions.model.Enrollment(42L, 3L, 1L)));
+
+        StepVerifier.create(service.join(20L, 42L)).expectNextCount(1).verifyComplete();
+    }
+
+    @Test
     void invitationsCarryTheRoomStateWindowAndServerTime() {
         ExamRoomParticipant running = participant(20L, 42L);
         running.setSimulationId(80L);

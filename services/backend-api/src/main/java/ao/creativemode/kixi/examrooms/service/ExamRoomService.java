@@ -268,6 +268,24 @@ public class ExamRoomService implements ExamRoomAccess {
                         .then());
     }
 
+    /**
+     * A room is only for students tied to the school: an invitation outlives the enrollment that
+     * justified it, and a student whose link to the room's class was cancelled must not keep
+     * sitting its papers. Without that link only simulations remain open to the account.
+     */
+    private Mono<Void> requireLinkedToSchool(ExamRoom room, Long accountId) {
+        if (room.getClassId() == null || enrollments == null) return Mono.empty();
+        Flux<ao.creativemode.kixi.institutions.model.Enrollment> roll =
+                enrollments.findAllByClassIdAndDeletedAtIsNull(room.getClassId());
+        if (roll == null) return Mono.empty();
+        return roll.filter(enrollment -> accountId.equals(enrollment.getAccountId()))
+                .hasElements()
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(ApiException.forbidden(
+                        "Only students linked to the school can take exam rooms")))
+                .then();
+    }
+
     private Mono<ExamRoomParticipantResponse> addOne(ExamRoom room, Long accountId) {
         return participants.findByExamRoomIdAndAccountId(room.getId(), accountId)
                 .map(ExamRoomService::toParticipantResponse)
@@ -287,6 +305,7 @@ public class ExamRoomService implements ExamRoomAccess {
                 .switchIfEmpty(Mono.error(ApiException.notFound("Exam room not found")))
                 .flatMap(room -> participants.findByExamRoomIdAndAccountId(roomId, accountId)
                         .switchIfEmpty(Mono.error(ApiException.forbidden("The student is not invited to this room")))
+                        .flatMap(participant -> requireLinkedToSchool(room, accountId).thenReturn(participant))
                         .flatMap(participant -> {
                             LocalDateTime now = LocalDateTime.now(clock);
                              if (room.getStatus() == ExamRoomStatus.CLOSED || room.getStatus() == ExamRoomStatus.DRAFT) {
@@ -356,6 +375,7 @@ public class ExamRoomService implements ExamRoomAccess {
                         && !LocalDateTime.now(clock).isBefore(room.getStartsAt())
                         && LocalDateTime.now(clock).isBefore(room.getEndsAt()))
                 .switchIfEmpty(Mono.error(ApiException.conflict("The exam room is not accepting answers")))
+                .flatMap(room -> requireLinkedToSchool(room, accountId).thenReturn(room))
                 .flatMap(room -> participants.findByExamRoomIdAndAccountId(roomId, accountId)
                         .filter(participant -> participant.getSimulationId() != null)
                         .switchIfEmpty(Mono.error(ApiException.notFound("Exam room not found")))
