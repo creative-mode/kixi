@@ -419,7 +419,7 @@ class OCRPostprocessor:
         # Inline cotação patterns (e.g., "(3V)", "(2,5V)", "(4 valores)")
         "inline_cotacao": [
             r"\((\d+(?:[.,]\d+)?)\s*[Vv]\)",
-            r"\((\d+(?:[.,]\d+)?)\s*(?:valores?|pontos?|pts?)\)",
+            r"\((\d+(?:[.,]\d+)?)\s*(?:valores?|val\.?|pontos?|pts?)\)",
             r"\[(\d+(?:[.,]\d+)?)\s*[Vv]\]",
         ],
         # Exam type patterns (improved for recurso, época, etc.)
@@ -1485,7 +1485,7 @@ class OCRPostprocessor:
                 cotacao_map[q_num] = score
 
         # Also extract inline cotação from question text (e.g., at end of question "(3 valores)")
-        inline_pattern = r"[(\[]\s*(\d+(?:[.,]\d+)?)\s*(?:valores?|pontos?|pts?)\s*[)\]]"
+        inline_pattern = r"[(\[]\s*(\d+(?:[.,]\d+)?)\s*(?:valores?|val\.?|pontos?|pts?)\s*[)\]]"
         # This will be handled in question extraction
 
         # Parse alternate inline format: "1) a - 4 V,b - 4 V/2) 5 V/ 3) 4 V/4) 3 V"
@@ -1661,6 +1661,12 @@ class OCRPostprocessor:
         first = pages[0]
         top_of = lambda page: min((b for b in blocks if b.page_index == page), key=lambda b: (b.bbox[1], b.bbox[0]))
         header = self._norm_header(top_of(first).text) if len(pages) > 1 else ""
+        # The lowest line of each page, with its digits blanked: "Ficha de Avaliação — Física — página 1" and "… página 2" match.
+        footers: Dict[int, str] = {}
+        for page in pages:
+            page_blocks = [b for b in blocks if b.page_index == page]
+            if len(page_blocks) >= 3:
+                footers[page] = self._norm_footer(max(page_blocks, key=lambda b: (b.bbox[3], b.bbox[0])).text)
         for position, page in enumerate(pages):
             page_blocks = [b for b in blocks if b.page_index == page]
             if len(page_blocks) < 3:
@@ -1671,6 +1677,8 @@ class OCRPostprocessor:
                 self._PAGE_MARKER.match(text) or (re.fullmatch(r"\d{1,3}", text) is not None and int(text) == position + 1)
             ):
                 reasons[id(bottom)] = "Número de página"
+            elif not bottom.handwritten and self._is_running_footer(text, bottom, page_blocks, len(pages) > 1, footers, page):
+                reasons[id(bottom)] = "Rodapé de página"
             if page == first:
                 continue
             top = top_of(page)
@@ -1678,6 +1686,36 @@ class OCRPostprocessor:
                 continue
             if self._CONTINUATION.search(top.text.strip()) or (header and self._norm_header(top.text) == header):
                 reasons[id(top)] = "Cabeçalho de continuação"
+
+    # "Ficha de Avaliação — Física — página 1", "Teste de Física · pág. 2 de 3": a footer that ends in its page number.
+    _RUNNING_FOOTER = re.compile(r"\S.*\bp[áa]g(?:ina|\.)?\s*\d{1,3}(?:\s*(?:de|/)\s*\d{1,3})?\s*$", re.IGNORECASE)
+    # What a question line starts with: its number ("5.", "4.1.") or an alínea / option label ("a)", "(B)").
+    _LINE_LABEL = re.compile(r"^\s*(?:\d{1,2}(?:\.\d{1,2})?\s*[-.)]|\(?[A-Za-z]\))\s*\S")
+
+    def _is_running_footer(
+        self,
+        text: str,
+        bottom: TextBlock,
+        page_blocks: List[TextBlock],
+        multi_page: bool,
+        footers: Dict[int, str],
+        page: int,
+    ) -> bool:
+        """The lowest block of a page is a running footer when it ends in its page number, or repeats on another page.
+
+        Each rule stays narrow: the block is the lowest of its page, is not a labelled line of the exam, has words of
+        its own (a lone number is the page-number rule) and sits below every other block of the page."""
+        if self._LINE_LABEL.match(text) or len(text.split()) < 3:
+            return False
+        if self._RUNNING_FOOTER.match(text):
+            return True
+        norm = footers.get(page, "")
+        return multi_page and len(norm) >= 12 and sum(1 for other in footers.values() if other == norm) >= 2
+
+    @staticmethod
+    def _norm_footer(text: str) -> str:
+        """A footer compared without its digits, the case and the spacing."""
+        return re.sub(r"\s+", " ", re.sub(r"\d+", "#", text)).strip().lower()
 
     @staticmethod
     def _norm_header(text: str) -> str:
@@ -2673,6 +2711,10 @@ class OCRPostprocessor:
             if confidence is not None:
                 draft.stem_confidences.append(confidence)
 
+    # "4.1. Determine…", "4.2) (2 val.) Calcule…": sub-part N.M of question N, with the dot or parenthesis after M optional.
+    # What follows starts a sentence (capital) or a score ("("): "4.5 m de altura" is a measurement, not a sub-part.
+    _NUMBERED_SUBPART = re.compile(r"^(\d{1,2})\.(\d{1,2})\s*[.)]?\s+((?:[A-ZÀ-ÝÇ(\[]).*)$")
+
     def _detect_alinea(
         self,
         text: str,
@@ -2684,6 +2726,15 @@ class OCRPostprocessor:
         has_alineas = bool(draft.alineas)
         expected = chr(ord(draft.alineas[-1].label) + 1) if has_alineas else "a"
         stripped = text.strip()
+
+        # "4.1. (1,5 val.) Determine…": a numbered sub-part of question 4 is its alínea "a"; 4.2 is "b", and so on.
+        numbered = self._NUMBERED_SUBPART.match(stripped)
+        if numbered and numbered.group(1) == str(question.number) and not question.options:
+            letter = chr(ord("a") + int(numbered.group(2)) - 1)
+            if int(numbered.group(2)) <= 26 and (
+                letter in (expected, chr(ord(expected) + 1)) if has_alineas else letter in ("a", "b", "c", "d")
+            ):
+                return letter, numbered.group(3).strip()
 
         # "aDeve ser…", "bA escolha…": the label lost its parenthesis and sits glued to the next word.
         glued = re.match(r"^([a-z])(?=[A-ZÀ-ÝÇ])(.+)$", stripped)
@@ -2981,9 +3032,15 @@ class OCRPostprocessor:
                     total_cotacao += subitem.cotacao
                     found_any = True
             if found_any:
+                # "4. (5 val.) …" with alíneas that sum to 4,9: the total printed on the question (read from its stem when
+                # it was assembled) wins, and the gap is reported (SUBITEM_SCORE_SUM): an alínea was probably misread.
+                declared = question.cotacao
                 question.cotacao = total_cotacao
                 question.cotacao_confidence = 0.85
                 cotacao_found = True
+                if declared is not None and abs(declared - total_cotacao) > 0.01:
+                    question.cotacao = declared
+                    question.cotacao_confidence = 0.6
 
         # Strategy 4: Look for inline cotação in question text (e.g., "(3V)", "(4 valores)")
         if not cotacao_found and question.text:
@@ -3085,7 +3142,7 @@ class OCRPostprocessor:
         fallback_patterns = [
             r"(?<=[?.:])\s*(\d+(?:[.,]\d+)?)\s*[Vv](?![\w.])",  # "…Branch1? 5V": the cotação after the sentence
             r"\((\d+(?:[.,]\d+)?)\s*[Vv]\)",
-            r"\((\d+(?:[.,]\d+)?)\s*valores?\)",
+            r"\((\d+(?:[.,]\d+)?)\s*(?:valores?|val\.?)\)",
             r"\((\d+(?:[.,]\d+)?)\s*pontos?\)",
             r";(\d+(?:[.,]\d+)?)\s*[Vv]\)",  # Pattern like ";2V)"
         ]
@@ -3107,7 +3164,7 @@ class OCRPostprocessor:
 
         patterns = [
             r"\s*\(\d+(?:[.,]\d+)?\s*[Vv]\)",
-            r"\s*\(\d+(?:[.,]\d+)?\s*valores?\)",
+            r"\s*\(\d+(?:[.,]\d+)?\s*(?:valores?|val\.?)\)",
             r"\s*\(\d+(?:[.,]\d+)?\s*pontos?\)",
             r"\s*\[\d+(?:[.,]\d+)?\s*[Vv]\]",
             r";\s*\d+(?:[.,]\d+)?\s*[Vv]\)",  # Pattern like ";2V)"
@@ -3614,7 +3671,10 @@ class OCRPostprocessor:
         metadata: ExtractedMetadata,
         questions: List[ExtractedQuestion],
     ) -> List[Warning]:
-        """A paper with no scores at all: nothing to infer, someone has to distribute the total."""
+        """A paper with no scores at all: nothing to infer, someone has to distribute the total.
+
+        And the scores that do not add up: a question whose alíneas sum to something else than the question's own
+        score. A misread digit ("1,4 val." for "1,5 val.") shows up here before it becomes a total of 4,9 in the exam."""
         if questions and metadata.total_max_score.value is None and all(q.cotacao is None for q in questions):
             return [Warning(
                 code="NO_COTACAO",
@@ -3622,7 +3682,23 @@ class OCRPostprocessor:
                 confidence=1.0,
                 message=f"{len(questions)} questões sem cotação: a pontuação tem de ser definida na revisão.",
             )]
-        return []
+        warnings: List[Warning] = []
+        for question in questions:
+            scores = [item.cotacao for item in question.subitems_content]
+            if question.cotacao is None or not scores or any(score is None for score in scores):
+                continue
+            total = round(sum(scores), 2)
+            if abs(total - question.cotacao) > 0.01:
+                warnings.append(Warning(
+                    code="SUBITEM_SCORE_SUM",
+                    field=f"question_{question.number}",
+                    confidence=0.5,
+                    message=(
+                        f"Questão {question.number}: as alíneas somam {total:g} valores e a questão vale "
+                        f"{question.cotacao:g}. Confirme as cotações."
+                    ),
+                ))
+        return warnings
 
     def _generate_question_warnings(self, questions: List[ExtractedQuestion]) -> List[Warning]:
         """Generate warnings for low-confidence questions."""
