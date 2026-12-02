@@ -166,6 +166,15 @@ O exemplo acima é resumido; o formato real de cada questão em `questions[]` é
 - **A numeração e as alíneas leem-se por sequência**: a próxima questão é o último número + 1 e a próxima alínea é a
   letra seguinte. Por isso `1 O que consiste…` (sem `)`) e `aDeve…` (alínea colada) contam, e `2.500 unidades` ou
   `90 mil` no meio de uma frase não.
+- Uma **sub-parte numerada** (`4.1.`, `4.2)`, `4.3.`) de uma questão 4 é lida como as alíneas `a`, `b`, `c`, com a cotação
+  inline `(1,5 val.)` de cada uma; `4.3 m de altura` (minúscula a seguir) fica no enunciado. A abreviatura `val.` conta
+  como `valores` nas cotações inline.
+- O **rodapé corrido** de cada página (`Ficha de Avaliação — Física — página 1`: última linha que termina em «página N»,
+  ou que se repete noutra página sem os dígitos) é posto de lado em `unmappedContent[]` e não cola ao fim da última
+  questão da página.
+- Se as alíneas de uma questão somam um valor diferente da cotação impressa na própria questão, o serviço devolve
+  `{ "code": "SUBITEM_SCORE_SUM", "field": "question_4", "message": "Questão 4: as alíneas somam 4.9 valores …" }` e
+  mantém a cotação impressa; é sinal de um dígito mal lido.
 - Uma prova **sem cotações** devolve `cotacao: null`, `totalMaxScore: null` e o aviso
   `{ "code": "NO_COTACAO", "field": "questions", "message": "6 questões sem cotação: …" }`. O serviço não inventa notas.
 - `unmappedContent[]` traz o que não coube na estrutura, cada item com um `reason`: manuscrito e marcas nas margens
