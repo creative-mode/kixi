@@ -8,7 +8,9 @@ package ao.creativemode.kixi.exams.dto.statement;
  * was set for; {@code classId} is one specific "turma".</p>
  *
  * @param scope {@code mine} (default) keeps the listing to the student's own school
- *              when no {@code institutionId} is given; {@code all} lifts that default
+ *              when no {@code institutionId} is given; {@code all} lifts that default;
+ *              {@code school} is strict: only the caller's own school, whatever {@code institutionId}
+ *              says, and nothing at all for an account without a school
  * @param sort  {@code relevance} (default: own class first, then own course, then the
  *              rest, newest first within each), {@code recent}, {@code oldest} or {@code title}
  */

@@ -672,6 +672,40 @@ class PostServiceTest {
         verifyNoInteractions(reportRepository);
     }
 
+    /** kixi#674: a post another school's author shared with all of Kixi can be applauded and reported... */
+    @Test
+    void reactingToAPostSharedWithAllOfKixiWorksAcrossSchools() {
+        PostReactionSetRequest request = new PostReactionSetRequest(PostReactionType.APPLAUSE, true);
+        Post shared = otherSchoolPost();
+        shared.setSharedPublicly(true);
+        when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
+        when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(shared));
+        when(reactionRepository.insertReaction(POST_ID, ACCOUNT_ID, "applause")).thenReturn(Mono.just(1));
+
+        StepVerifier.create(postService.setReaction(POST_ID, ACCOUNT_ID, request))
+                .assertNext(response -> assertThat(response.reacted()).isTrue())
+                .verifyComplete();
+    }
+
+    /** ...but the conversation is not opened up: commenting and reading comments stay inside the school. */
+    @Test
+    void commentingOnAPostSharedWithAllOfKixiFromAnotherSchoolStillIs404() {
+        Post shared = otherSchoolPost();
+        shared.setSharedPublicly(true);
+        when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
+        when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(shared));
+
+        StepVerifier.create(postService.addComment(POST_ID, ACCOUNT_ID, new PostCommentRequest("Olá")))
+                .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                        .isEqualTo(HttpStatus.NOT_FOUND))
+                .verify();
+        StepVerifier.create(postService.listComments(POST_ID, ACCOUNT_ID, 1, 10))
+                .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                        .isEqualTo(HttpStatus.NOT_FOUND))
+                .verify();
+        verifyNoInteractions(commentRepository);
+    }
+
     @Test
     void anUnknownPostIdIsAlso404SoAForgedIdLearnsNothing() {
         PostCommentRequest request = new PostCommentRequest("A comment");
