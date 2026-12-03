@@ -116,7 +116,7 @@ class ClassworkPostgresIntegrationTest {
         role(CARLA, "STUDENT");
         role(COORD, "COORDINATOR");
         sql("INSERT INTO institutions (id, code, name, created_at, updated_at) VALUES (970001, 'IT970', 'Escola 970', now(), now())");
-        sql("INSERT INTO school_years (id, start_year, end_year, created_at, updated_at) VALUES (970001, 2193, 2194, now(), now())");
+        sql("INSERT INTO school_years (id, start_year, end_year, created_at, updated_at) VALUES (970001, 2681, 2682, now(), now())");
         sql("INSERT INTO courses (id, code, name, institution_id, created_at, updated_at) VALUES (970001, 'C970', 'Informática', 970001, now(), now())");
         sql("INSERT INTO classes (id, code, grade, course_id, school_year_id, institution_id, created_at, updated_at) VALUES "
                 + "(970001, '12B', 12, 970001, 970001, 970001, now(), now()), (970002, '11A', 11, 970001, 970001, 970001, now(), now())");
