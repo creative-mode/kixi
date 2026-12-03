@@ -127,6 +127,10 @@ public class Post {
     @Column("show_score")
     private Boolean showScore;
 
+    /** The author chose to share this post with all of Kixi, not only with their school (kixi#674). */
+    @Column("shared_publicly")
+    private Boolean sharedPublicly;
+
     @Column("deleted_at")
     private LocalDateTime deletedAt;
 
