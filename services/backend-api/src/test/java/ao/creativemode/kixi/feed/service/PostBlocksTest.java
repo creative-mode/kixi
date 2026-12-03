@@ -51,6 +51,12 @@ class PostBlocksTest {
     void anImageMustComeFromThePostStorage() {
         assertThat(PostBlocks.validate(List.of(image("/uploads/images/post/abc-123.png")))).hasSize(1);
         assertThatThrownBy(() -> PostBlocks.validate(List.of(image("https://exemplo.ao/pixel.png")))).isInstanceOf(ApiException.class);
+        assertThat(PostBlocks.validate(List.of(image("storage://images/post/abc-123.webp"))).get(0).url())
+                .isEqualTo("storage://images/post/abc-123.webp");
+        assertThat(PostBlocks.validate(List.of(image("https://img.exemplo.ao/kixi/images/post/abc-123.png?X-Amz-Signature=z"))).get(0).url())
+                .isEqualTo("storage://images/post/abc-123.png");
+        assertThatThrownBy(() -> PostBlocks.validate(List.of(image("storage://images/avatar/abc.png")))).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> PostBlocks.validate(List.of(image("storage://images/post/../x.png")))).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> PostBlocks.validate(List.of(image("/uploads/images/avatar/abc.png")))).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> PostBlocks.validate(List.of(image("/uploads/images/post/../x.png")))).isInstanceOf(ApiException.class);
     }
