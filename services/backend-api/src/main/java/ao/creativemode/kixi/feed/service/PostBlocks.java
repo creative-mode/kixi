@@ -26,6 +26,11 @@ public final class PostBlocks {
     public static final int MAX_SUMMARY = 2000;
 
     private static final Pattern IMAGE_URL = Pattern.compile("/uploads/images/post/[A-Za-z0-9][A-Za-z0-9._-]{0,120}\\.(png|jpe?g|webp)", Pattern.CASE_INSENSITIVE);
+    /**
+     * Com o armazenamento S3 o upload devolve {@code storage://images/post/<ficheiro>} e a leitura devolve um URL assinado
+     * com a mesma chave; ao editar, o cliente pode reenviar um ou outro. Guarda-se sempre a referência estável.
+     */
+    private static final Pattern STORED_IMAGE = Pattern.compile("(?:storage://|https?://[^\\s?#]+/)images/post/([A-Za-z0-9][A-Za-z0-9._-]{0,120}\\.(?:png|jpe?g|webp))(?:\\?[^\\s#]*)?", Pattern.CASE_INSENSITIVE);
     private static final Set<String> TONES = Set.of("info", "tip", "warning");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<PostBlock>> LIST = new TypeReference<>() { };
@@ -155,8 +160,15 @@ public final class PostBlocks {
 
     private static PostBlock image(PostBlock b) {
         String url = b.url() == null ? "" : b.url().trim();
-        if (!IMAGE_URL.matcher(url).matches() || url.contains("..")) {
+        if (url.contains("..")) {
             throw ApiException.badRequest("An image block must use an image uploaded to the post storage");
+        }
+        if (!IMAGE_URL.matcher(url).matches()) {
+            java.util.regex.Matcher stored = STORED_IMAGE.matcher(url);
+            if (!stored.matches()) {
+                throw ApiException.badRequest("An image block must use an image uploaded to the post storage");
+            }
+            url = "storage://images/post/" + stored.group(1);
         }
         return new PostBlock("image", null, null, null, null, url, trim(b.alt(), 150, "alt"),
                 trim(b.caption(), 150, "caption"), null, null);
