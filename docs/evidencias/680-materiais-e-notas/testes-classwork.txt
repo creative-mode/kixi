@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: ao.creativemode.kixi.classwork.ClassworkPostgresIntegrationTest
+-------------------------------------------------------------------------------
+Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 79.47 s -- in ao.creativemode.kixi.classwork.ClassworkPostgresIntegrationTest
