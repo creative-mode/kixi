@@ -152,6 +152,11 @@ public class SecurityConfig {
                         .hasAnyRole("ADMIN", "TEACHER", "COORDINATOR")
                         .pathMatchers("/api/v1/term-sheets", "/api/v1/term-sheets/**")
                         .denyAll()
+                        // Materiais e notas de turma: quem ensina (o coordenador só lê). O serviço decide por atribuição.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/classwork/**")
+                        .hasAnyRole("ADMIN", "TEACHER", "COORDINATOR")
+                        .pathMatchers("/api/v1/classwork/**")
+                        .hasAnyRole("ADMIN", "TEACHER")
                         .pathMatchers(HttpMethod.GET, "/api/v1/me/term-sheets")
                         .hasRole("STUDENT")
                         .pathMatchers("/api/v1/enrollments", "/api/v1/enrollments/**",
