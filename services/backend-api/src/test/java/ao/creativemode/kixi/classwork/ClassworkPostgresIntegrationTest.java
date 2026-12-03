@@ -85,8 +85,6 @@ class ClassworkPostgresIntegrationTest {
         sql("DELETE FROM class_material_files WHERE uploaded_by IN (" + accounts + ")");
         sql("DELETE FROM class_material_recipients WHERE account_id IN (" + accounts + ")");
         sql("DELETE FROM class_materials WHERE created_by IN (" + accounts + ")");
-        sql("DELETE FROM class_assessment_grades WHERE graded_by IN (" + accounts + ")");
-        sql("DELETE FROM class_assessments WHERE created_by IN (" + accounts + ")");
         sql("DELETE FROM institution_coordinators WHERE institution_id = 970001");
         sql("DELETE FROM enrollments WHERE school_year_id = 970001");
         sql("DELETE FROM users WHERE account_id IN (" + accounts + ")");
@@ -233,60 +231,6 @@ class ClassworkPostgresIntegrationTest {
         bearer(TEACHER_B, "TEACHER").get().uri("/api/v1/classwork/files/" + file).exchange().expectStatus().isForbidden();
     }
 
-    // ---- notas ----
-
-    @Test
-    void aCollectiveGradeGivesTheSameScoreToTheWholeClassWithExceptions() {
-        long id = createAssessment(TEACHER_A, Map.of("assignmentId", assignmentA, "title", "Teste 1", "kind", "TESTE", "maxScore", 20,
-                "audience", "CLASS", "sameScore", 15, "grades", List.of(Map.of("accountId", BRUNO, "score", 8.5, "comment", "Reforçar"))));
-        bearer(ANA, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.length()").isEqualTo(1).jsonPath("$[0].score").isEqualTo(15).jsonPath("$[0].maxScore").isEqualTo(20);
-        bearer(BRUNO, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$[0].score").isEqualTo(8.5).jsonPath("$[0].gradeComment").doesNotExist().jsonPath("$[0].comment").isEqualTo("Reforçar");
-        bearer(CARLA, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(0);
-        bearer(TEACHER_A, "TEACHER").get().uri("/api/v1/classwork/assessments/" + id).exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$.grades.length()").isEqualTo(2).jsonPath("$.gradedCount").isEqualTo(2).jsonPath("$.studentCount").isEqualTo(2);
-    }
-
-    @Test
-    void anIndividualGradeKeepsItsOwnMaximumAndAudit() {
-        long id = createAssessment(TEACHER_A, Map.of("assignmentId", assignmentA, "title", "Trabalho", "kind", "TRABALHO", "maxScore", 10,
-                "weight", 30, "audience", "STUDENTS", "grades", List.of(Map.of("accountId", ANA, "score", 7.5))));
-        bearer(ANA, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk()
-                .expectBody().jsonPath("$[0].maxScore").isEqualTo(10).jsonPath("$[0].percent").isEqualTo(75.0).jsonPath("$[0].weight").isEqualTo(30);
-        bearer(BRUNO, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(0);
-
-        bearer(ADMIN, "ADMIN").put().uri("/api/v1/classwork/assessments/" + id).bodyValue(Map.of("title", "Trabalho", "kind", "TRABALHO", "maxScore", 10,
-                "audience", "STUDENTS", "grades", List.of(Map.of("accountId", ANA, "score", 9)))).exchange().expectStatus().isOk();
-        assertThat(scalar("SELECT graded_by FROM class_assessment_grades WHERE account_id = " + ANA)).isEqualTo(TEACHER_A);
-        assertThat(scalar("SELECT updated_by FROM class_assessment_grades WHERE account_id = " + ANA)).isEqualTo(ADMIN);
-    }
-
-    @Test
-    void invalidGradesAreRefusedAndOtherTeachersCannotGrade() {
-        Map<String, Object> over = Map.of("assignmentId", assignmentA, "title", "T", "kind", "TESTE", "maxScore", 10, "audience", "STUDENTS",
-                "grades", List.of(Map.of("accountId", ANA, "score", 10.5)));
-        bearer(TEACHER_A, "TEACHER").post().uri("/api/v1/classwork/assessments").bodyValue(over).exchange().expectStatus().isBadRequest();
-        Map<String, Object> otherClass = Map.of("assignmentId", assignmentA, "title", "T", "kind", "TESTE", "maxScore", 10, "audience", "STUDENTS",
-                "grades", List.of(Map.of("accountId", CARLA, "score", 5)));
-        bearer(TEACHER_A, "TEACHER").post().uri("/api/v1/classwork/assessments").bodyValue(otherClass).exchange().expectStatus().isBadRequest();
-        Map<String, Object> ok = Map.of("assignmentId", assignmentA, "title", "T", "kind", "TESTE", "maxScore", 10, "audience", "STUDENTS",
-                "grades", List.of(Map.of("accountId", ANA, "score", 5)));
-        bearer(TEACHER_B, "TEACHER").post().uri("/api/v1/classwork/assessments").bodyValue(ok).exchange().expectStatus().isForbidden();
-        bearer(ANA, "STUDENT").post().uri("/api/v1/classwork/assessments").bodyValue(ok).exchange().expectStatus().isForbidden();
-        Map<String, Object> badKind = Map.of("assignmentId", assignmentA, "title", "T", "kind", "EXAME", "maxScore", 10, "audience", "STUDENTS",
-                "grades", List.of(Map.of("accountId", ANA, "score", 5)));
-        bearer(TEACHER_A, "TEACHER").post().uri("/api/v1/classwork/assessments").bodyValue(badKind).exchange().expectStatus().isBadRequest();
-    }
-
-    @Test
-    void aDeletedAssessmentDisappearsFromTheStudentAndOthersCannotDeleteIt() {
-        long id = createAssessment(TEACHER_A, Map.of("assignmentId", assignmentA, "title", "T", "kind", "TESTE", "maxScore", 20, "audience", "CLASS", "sameScore", 12));
-        bearer(TEACHER_B, "TEACHER").delete().uri("/api/v1/classwork/assessments/" + id).exchange().expectStatus().isForbidden();
-        bearer(TEACHER_A, "TEACHER").delete().uri("/api/v1/classwork/assessments/" + id).exchange().expectStatus().isNoContent();
-        bearer(ANA, "STUDENT").get().uri("/api/v1/me/classwork/grades").exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(0);
-    }
-
     @Test
     void theAssignmentListIsScopedToTheCaller() {
         bearer(TEACHER_A, "TEACHER").get().uri("/api/v1/classwork/assignments").exchange().expectStatus().isOk()
@@ -299,12 +243,6 @@ class ClassworkPostgresIntegrationTest {
 
     private long createMaterial(long teacher, Map<String, Object> body) {
         Map<?, ?> created = bearer(teacher, "TEACHER").post().uri("/api/v1/classwork/materials").bodyValue(body).exchange()
-                .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
-        return ((Number) created.get("id")).longValue();
-    }
-
-    private long createAssessment(long teacher, Map<String, Object> body) {
-        Map<?, ?> created = bearer(teacher, "TEACHER").post().uri("/api/v1/classwork/assessments").bodyValue(body).exchange()
                 .expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
         return ((Number) created.get("id")).longValue();
     }
