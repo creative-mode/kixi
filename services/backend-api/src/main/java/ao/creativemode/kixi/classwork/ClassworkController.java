@@ -1,7 +1,5 @@
 package ao.creativemode.kixi.classwork;
 
-import ao.creativemode.kixi.classwork.ClassworkDtos.AssessmentRequest;
-import ao.creativemode.kixi.classwork.ClassworkDtos.AssessmentView;
 import ao.creativemode.kixi.classwork.ClassworkDtos.AssignmentView;
 import ao.creativemode.kixi.classwork.ClassworkDtos.FileView;
 import ao.creativemode.kixi.classwork.ClassworkDtos.MaterialRequest;
@@ -40,13 +38,11 @@ public class ClassworkController {
 
     private final ClassworkAccess access;
     private final MaterialService materials;
-    private final AssessmentService assessments;
     private final MaterialFileService files;
 
-    public ClassworkController(ClassworkAccess access, MaterialService materials, AssessmentService assessments, MaterialFileService files) {
+    public ClassworkController(ClassworkAccess access, MaterialService materials, MaterialFileService files) {
         this.access = access;
         this.materials = materials;
-        this.assessments = assessments;
         this.files = files;
     }
 
@@ -98,33 +94,6 @@ public class ClassworkController {
     @GetMapping("/files/{id}")
     public Mono<ResponseEntity<byte[]>> download(@PathVariable Long id) {
         return access.actor().flatMap(actor -> files.forStaff(actor, id)).map(ClassworkController::fileResponse);
-    }
-
-    // ---- avaliações ----
-
-    @GetMapping("/assessments")
-    public Flux<AssessmentView> assessments(@RequestParam Long assignmentId) {
-        return access.actor().flatMapMany(actor -> assessments.list(actor, assignmentId));
-    }
-
-    @GetMapping("/assessments/{id}")
-    public Mono<AssessmentView> assessment(@PathVariable Long id) {
-        return access.actor().flatMap(actor -> assessments.get(actor, id));
-    }
-
-    @PostMapping("/assessments")
-    public Mono<ResponseEntity<AssessmentView>> createAssessment(@RequestBody AssessmentRequest body) {
-        return access.actor().flatMap(actor -> assessments.create(actor, body)).map(view -> ResponseEntity.status(HttpStatus.CREATED).body(view));
-    }
-
-    @PutMapping("/assessments/{id}")
-    public Mono<AssessmentView> updateAssessment(@PathVariable Long id, @RequestBody AssessmentRequest body) {
-        return access.actor().flatMap(actor -> assessments.update(actor, id, body));
-    }
-
-    @DeleteMapping("/assessments/{id}")
-    public Mono<ResponseEntity<Void>> deleteAssessment(@PathVariable Long id) {
-        return access.actor().flatMap(actor -> assessments.delete(actor, id)).thenReturn(ResponseEntity.<Void>noContent().build());
     }
 
     // ---- partilhado com a rota do aluno ----
