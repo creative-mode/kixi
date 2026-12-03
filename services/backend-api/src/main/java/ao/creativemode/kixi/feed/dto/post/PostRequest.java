@@ -35,22 +35,37 @@ public record PostRequest(
          * Share the post with all of Kixi, so it can be recommended outside the author's school (kixi#674).
          * Absent or false keeps it inside the school, as every post was before.
          */
-        Boolean sharePublicly
+        Boolean sharePublicly,
+
+        /**
+         * Files already uploaded to {@code POST /api/v1/feed/attachments} by the author, to show on the post
+         * (kixi#678): in the order given, at most 10 attachments in all. An id that is not the author's or
+         * was already used is a 404.
+         */
+        java.util.List<Long> attachmentIds,
+
+        /** Links to show on the post (kixi#678): http or https only, at most 5. They are stored, never fetched. */
+        java.util.List<String> links
 ) {
+
+    /** The request as it was before attachments existed. */
+    public PostRequest(PostType type, Long classId, String title, String content, Long simulationId, java.util.List<PostBlock> blocks, Boolean showScore, Boolean sharePublicly) {
+        this(type, classId, title, content, simulationId, blocks, showScore, sharePublicly, null, null);
+    }
 
     /** The request as it was before sharePublicly existed. */
     public PostRequest(PostType type, Long classId, String title, String content, Long simulationId, java.util.List<PostBlock> blocks, Boolean showScore) {
-        this(type, classId, title, content, simulationId, blocks, showScore, null);
+        this(type, classId, title, content, simulationId, blocks, showScore, null, null, null);
     }
 
     /** The request as it was before the blocks existed. */
     public PostRequest(PostType type, Long classId, String title, String content, Long simulationId) {
-        this(type, classId, title, content, simulationId, null, null, null);
+        this(type, classId, title, content, simulationId, null, null, null, null, null);
     }
 
     /** The request as it was before showScore existed. */
     public PostRequest(PostType type, Long classId, String title, String content, Long simulationId, java.util.List<PostBlock> blocks) {
-        this(type, classId, title, content, simulationId, blocks, null, null);
+        this(type, classId, title, content, simulationId, blocks, null, null, null, null);
     }
 
     private static final int MAX_CONTENT = 2000;

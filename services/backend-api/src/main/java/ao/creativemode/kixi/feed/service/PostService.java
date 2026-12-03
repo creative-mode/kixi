@@ -77,6 +77,8 @@ public class PostService {
     private final InstitutionNameReader institutionNames;
     private final ao.creativemode.kixi.shared.service.BlockedAccountReader blockedAccounts;
     private final Clock clock;
+    /** Files and links on a post (kixi#678); absent in tests that build the service by hand, which then see none. */
+    private PostAttachmentService attachments;
 
     public PostService(PostRepository postRepository,
                        PostFeedRepository feedRepository,
@@ -175,8 +177,29 @@ public class PostService {
         if (!simulation && request.simulationId() != null) {
             return Mono.error(ApiException.badRequest("simulationId only applies to a SIMULATION post"));
         }
+        boolean wantsAttachments = (request.attachmentIds() != null && !request.attachmentIds().isEmpty())
+                || (request.links() != null && !request.links().isEmpty());
+        if (wantsAttachments && simulation) {
+            return Mono.error(ApiException.badRequest("A SIMULATION post has no attachments"));
+        }
+        if (wantsAttachments && attachments == null) {
+            return Mono.error(ApiException.serviceUnavailable("Attachments are not available"));
+        }
         return rateLimiter.check(accountId)
-                .then(Mono.defer(() -> requireClassScope(accountId, request.classId())))
+                .then(Mono.defer(() -> wantsAttachments
+                        ? attachments.prepare(accountId, request.attachmentIds(), request.links())
+                        : Mono.just(PostAttachmentService.Prepared.NONE)))
+                .flatMap(prepared -> requireClassScope(accountId, request.classId())
+                        .flatMap(classScope -> createWithScope(accountId, request, simulation, content, blocks, classScope, prepared)))
+                .onErrorMap(DataIntegrityViolationException.class, e -> simulation
+                        ? ApiException.conflict("This simulation was already published")
+                        : ApiException.badRequest("Invalid post request payload"));
+    }
+
+    private Mono<PostResponse> createWithScope(Long accountId, PostRequest request, boolean simulation, String content,
+                                               List<ao.creativemode.kixi.feed.dto.post.PostBlock> blocks,
+                                               ClassScope scope, PostAttachmentService.Prepared prepared) {
+        return Mono.just(scope)
                 .flatMap(classScope -> simulation
                         ? attachShowcase(accountId, request, classScope)
                         : Mono.just(new Post()).map(post -> new Staged(classScope, post)))
@@ -201,10 +224,8 @@ public class PostService {
                     post.setUpdatedAt(now);
                     return postRepository.save(post);
                 })
-                .flatMap(saved -> mapToResponse(saved, accountId))
-                .onErrorMap(DataIntegrityViolationException.class, e -> simulation
-                        ? ApiException.conflict("This simulation was already published")
-                        : ApiException.badRequest("Invalid post request payload"));
+                .flatMap(saved -> (prepared.isEmpty() ? Mono.<Void>empty() : attachments.attach(accountId, saved.getId(), prepared).then())
+                        .then(Mono.defer(() -> mapToResponse(saved, accountId))));
     }
 
     private record Staged(ClassScope classScope, Post post) { }
@@ -471,6 +492,11 @@ public class PostService {
         return commentRepository.countAcceptedBy(saved.getAuthorAccountId())
                 .flatMap(total -> answerAccepted.answerAccepted(saved.getAuthorAccountId(), total))
                 .onErrorResume(error -> Mono.empty());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPostAttachmentService(PostAttachmentService attachments) {
+        this.attachments = attachments;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -776,8 +802,11 @@ public class PostService {
         boolean hidden = scoreHidden(post, currentAccountId);
         Mono<Long> commentCountMono = commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(post.getId());
         Mono<Boolean> hasReactedMono = reactionRepository.existsByPostIdAndAccountId(post.getId(), currentAccountId);
+        Mono<List<ao.creativemode.kixi.feed.dto.attachment.AttachmentView>> attachmentsMono = attachments == null
+                ? Mono.just(List.of())
+                : attachments.attachmentsOf(List.of(post.getId())).map(byPost -> byPost.getOrDefault(post.getId(), List.of()));
 
-        return Mono.zip(commentCountMono, hasReactedMono)
+        return Mono.zip(commentCountMono, hasReactedMono, attachmentsMono)
                 .map(tuple -> new PostResponse(
                         post.getId(),
                         post.getAuthorAccountId(),
@@ -801,7 +830,8 @@ public class PostService {
                                 post.getPaperKind(), post.getGrade(), post.getSubject(), post.getDurationMinutes(),
                                 post.getSchoolYear(), post.getVariant()),
                         PostBlocks.fromJson(post.getBlocks()),
-                        post.getEditedAt() != null
+                        post.getEditedAt() != null,
+                        tuple.getT3()
                 ));
     }
 }
