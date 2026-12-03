@@ -99,6 +99,11 @@ public class ApiAbuseRateLimiter {
                 properties.getSearchMaxAttempts(), properties.getSearchWindowSeconds(), "search");
     }
 
+    /** Emitir, alterar ou retirar avisos da escola: 40 por hora e por conta. */
+    public Mono<Void> checkNotice(Long accountId) {
+        return check("notice:account:" + accountId, 40, 3600, "notice");
+    }
+
     public Mono<Void> checkReport(Long accountId) {
         return check("report:account:" + accountId,
                 properties.getReportMaxAttempts(), properties.getReportWindowSeconds(), "report");

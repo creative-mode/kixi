@@ -54,12 +54,19 @@ public class RecommendedFeedService {
     private final RecommendedFeedRepository repository;
     private final FeedScopeAuthorizer scopeAuthorizer;
     private final Clock clock;
+    /** Files and links on the posts shown (kixi#678); absent in tests that build the service by hand. */
+    private PostAttachmentService attachments;
 
     public RecommendedFeedService(
             RecommendedFeedRepository repository, FeedScopeAuthorizer scopeAuthorizer, Clock clock) {
         this.repository = repository;
         this.scopeAuthorizer = scopeAuthorizer;
         this.clock = clock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPostAttachmentService(PostAttachmentService attachments) {
+        this.attachments = attachments;
     }
 
     public Mono<RecommendedFeedResponse> recommended(Long accountId, int page, int size) {
@@ -90,9 +97,25 @@ public class RecommendedFeedService {
                                                 repository.postCandidates(accountId, scope.classIds()).collectList(),
                                                 repository.statementCandidates(accountId, subjectIds).collectList())
                                         .map(candidates -> assemble(
-                                                viewer, scope, candidates.getT1(), candidates.getT2(), page, size));
+                                                viewer, scope, candidates.getT1(), candidates.getT2(), page, size))
+                                        .flatMap(this::withAttachments);
                             }));
         });
+    }
+
+    /** One read for the attachments of every post on the page, not one per card. */
+    private Mono<RecommendedFeedResponse> withAttachments(RecommendedFeedResponse page) {
+        List<Long> ids = page.items().stream()
+                .filter(item -> item.post() != null).map(item -> item.post().id()).toList();
+        if (attachments == null || ids.isEmpty()) {
+            return Mono.just(page);
+        }
+        return attachments.attachmentsOf(ids).map(byPost -> new RecommendedFeedResponse(
+                page.items().stream().map(item -> item.post() == null ? item : new RecommendedItem(
+                        item.kind(), item.reason(), item.canComment(),
+                        item.post().withAttachments(byPost.getOrDefault(item.post().id(), List.of())),
+                        item.statement())).toList(),
+                page.page(), page.size(), page.hasMore()));
     }
 
     RecommendedFeedResponse assemble(

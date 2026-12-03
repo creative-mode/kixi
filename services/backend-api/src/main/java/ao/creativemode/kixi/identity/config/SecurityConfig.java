@@ -134,6 +134,9 @@ public class SecurityConfig {
                         // Os eventos do motor SchoolOps entram sem sessão: a assinatura HMAC é a autenticação (kixi#525).
                         .pathMatchers(HttpMethod.POST, "/api/v1/integrations/schoolops/events").permitAll()
                         // Plano do trimestre e coordenador por instituição (kixi#523, kixi#513). O serviço decide o que cada um vê e faz.
+                        // Avisos da escola: emitem o coordenador e o administrador; o serviço confirma que a escola é do coordenador.
+                        .pathMatchers("/api/v1/notices", "/api/v1/notices/**")
+                        .hasAnyRole("ADMIN", "COORDINATOR")
                         .pathMatchers("/api/v1/institutions/*/coordinators", "/api/v1/institutions/*/coordinators/*")
                         .hasRole("ADMIN")
                         // O coordenador acompanha as salas da sua instituição, só em leitura (kixi#529); o serviço decide a instituição.
@@ -149,6 +152,11 @@ public class SecurityConfig {
                         .hasAnyRole("ADMIN", "TEACHER", "COORDINATOR")
                         .pathMatchers("/api/v1/term-sheets", "/api/v1/term-sheets/**")
                         .denyAll()
+                        // Materiais e notas de turma: quem ensina (o coordenador só lê). O serviço decide por atribuição.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/classwork/**")
+                        .hasAnyRole("ADMIN", "TEACHER", "COORDINATOR")
+                        .pathMatchers("/api/v1/classwork/**")
+                        .hasAnyRole("ADMIN", "TEACHER")
                         .pathMatchers(HttpMethod.GET, "/api/v1/me/term-sheets")
                         .hasRole("STUDENT")
                         .pathMatchers("/api/v1/enrollments", "/api/v1/enrollments/**",
