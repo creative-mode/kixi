@@ -1,6 +1,5 @@
 package ao.creativemode.kixi.classwork;
 
-import ao.creativemode.kixi.classwork.ClassworkDtos.StudentGrade;
 import ao.creativemode.kixi.classwork.ClassworkDtos.StudentMaterial;
 import ao.creativemode.kixi.shared.service.CurrentAccountService;
 import org.springframework.http.ResponseEntity;
@@ -12,7 +11,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * O que o aluno recebe do professor: os materiais que lhe cabem e as suas notas. O filtro é sempre a conta do token,
+ * O que o aluno recebe do professor: os materiais que lhe cabem. O filtro é sempre a conta do token,
  * nunca um id vindo no pedido, por isso não há caminho para ver o que é de outro aluno.
  */
 @RestController
@@ -21,24 +20,17 @@ public class MeClassworkController {
 
     private final CurrentAccountService current;
     private final MaterialService materials;
-    private final AssessmentService assessments;
     private final MaterialFileService files;
 
-    public MeClassworkController(CurrentAccountService current, MaterialService materials, AssessmentService assessments, MaterialFileService files) {
+    public MeClassworkController(CurrentAccountService current, MaterialService materials, MaterialFileService files) {
         this.current = current;
         this.materials = materials;
-        this.assessments = assessments;
         this.files = files;
     }
 
     @GetMapping("/materials")
     public Flux<StudentMaterial> materials() {
         return current.requiredAccountId().flatMapMany(materials::forStudent);
-    }
-
-    @GetMapping("/grades")
-    public Flux<StudentGrade> grades() {
-        return current.requiredAccountId().flatMapMany(assessments::forStudent);
     }
 
     @GetMapping("/files/{id}")
