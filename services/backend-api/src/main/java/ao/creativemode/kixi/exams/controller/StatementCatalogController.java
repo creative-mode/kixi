@@ -37,7 +37,8 @@ public class StatementCatalogController {
 
     /**
      * Visible statements, paged. Without {@code institutionId} the listing stays inside
-     * the caller's school ({@code scope=all} lifts that), and the default
+     * the caller's school ({@code scope=all} lifts that; {@code scope=school} is strict and
+     * ignores {@code institutionId}), and the default
      * {@code sort=relevance} shows the caller's own class first, then their course.
      *
      * @param grade the "classe" (10, 11, 12…)

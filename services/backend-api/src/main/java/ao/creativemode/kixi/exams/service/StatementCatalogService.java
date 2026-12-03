@@ -26,6 +26,10 @@ import reactor.core.publisher.Mono;
  * stays inside the student's school; an explicit {@code institutionId}, or
  * {@code scope=all}, widens it. An account with no affiliation (staff, or a student not
  * enrolled yet) simply sees every school.</p>
+ *
+ * <p>{@code scope=school} is the strict version the student's "Provas" tab uses: the school
+ * always comes from the account, a client-supplied {@code institutionId} is ignored, and an
+ * account without a school gets an empty page instead of every school's statements.</p>
  */
 @Service
 public class StatementCatalogService {
@@ -44,7 +48,9 @@ public class StatementCatalogService {
         return Mono.defer(() -> {
             validatePaging(filter);
             Sort sort = parseSort(filter.sort());
-            boolean mine = parseScopeIsMine(filter.scope());
+            Scope scope = parseScope(filter.scope());
+            boolean mine = scope == Scope.MINE;
+            boolean schoolOnly = scope == Scope.SCHOOL;
             String query = trimToNull(filter.query());
             if (query != null && query.length() > MAX_QUERY_LENGTH) {
                 return Mono.error(ApiException.badRequest(
@@ -52,13 +58,17 @@ public class StatementCatalogService {
             }
 
             boolean defaultsToOwnSchool = mine && filter.institutionId() == null;
-            Mono<EnrollmentCatalogQuery.CatalogAffiliation> affiliation = defaultsToOwnSchool || sort == Sort.RELEVANCE
+            Mono<EnrollmentCatalogQuery.CatalogAffiliation> affiliation = defaultsToOwnSchool || schoolOnly || sort == Sort.RELEVANCE
                     ? affiliationOf(accountId)
                     : Mono.just(EnrollmentCatalogQuery.CatalogAffiliation.NONE);
 
             return affiliation.flatMap(own -> {
+                if (schoolOnly && own.institutionId() == null) {
+                    // Strict school scope: no school, no statements. It must never fall back to "every school".
+                    return Mono.just(PageResponse.of(List.<CatalogStatementSummary>of(), filter.page(), filter.size(), 0L));
+                }
                 Criteria criteria = new Criteria(
-                        defaultsToOwnSchool ? own.institutionId() : filter.institutionId(),
+                        schoolOnly || defaultsToOwnSchool ? own.institutionId() : filter.institutionId(),
                         filter.courseId(),
                         filter.classId(),
                         filter.grade(),
@@ -129,15 +139,20 @@ public class StatementCatalogService {
         }
     }
 
-    private static boolean parseScopeIsMine(String scope) {
+    private enum Scope { MINE, SCHOOL, ALL }
+
+    private static Scope parseScope(String scope) {
         String value = trimToNull(scope);
         if (value == null || value.equalsIgnoreCase("mine")) {
-            return true;
+            return Scope.MINE;
+        }
+        if (value.equalsIgnoreCase("school")) {
+            return Scope.SCHOOL;
         }
         if (value.equalsIgnoreCase("all")) {
-            return false;
+            return Scope.ALL;
         }
-        throw ApiException.badRequest("Unknown scope '" + value + "'. Use mine or all");
+        throw ApiException.badRequest("Unknown scope '" + value + "'. Use mine, school or all");
     }
 
     private static String trimToNull(String value) {

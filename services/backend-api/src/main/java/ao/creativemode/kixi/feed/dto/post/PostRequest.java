@@ -29,17 +29,28 @@ public record PostRequest(
         java.util.List<PostBlock> blocks,
 
         /** Only for a SIMULATION post: whether the class sees the score. Absent or true keeps the old behaviour; false hides the figures from everyone but the author (kixi#612). */
-        Boolean showScore
+        Boolean showScore,
+
+        /**
+         * Share the post with all of Kixi, so it can be recommended outside the author's school (kixi#674).
+         * Absent or false keeps it inside the school, as every post was before.
+         */
+        Boolean sharePublicly
 ) {
+
+    /** The request as it was before sharePublicly existed. */
+    public PostRequest(PostType type, Long classId, String title, String content, Long simulationId, java.util.List<PostBlock> blocks, Boolean showScore) {
+        this(type, classId, title, content, simulationId, blocks, showScore, null);
+    }
 
     /** The request as it was before the blocks existed. */
     public PostRequest(PostType type, Long classId, String title, String content, Long simulationId) {
-        this(type, classId, title, content, simulationId, null, null);
+        this(type, classId, title, content, simulationId, null, null, null);
     }
 
     /** The request as it was before showScore existed. */
     public PostRequest(PostType type, Long classId, String title, String content, Long simulationId, java.util.List<PostBlock> blocks) {
-        this(type, classId, title, content, simulationId, blocks, null);
+        this(type, classId, title, content, simulationId, blocks, null, null);
     }
 
     private static final int MAX_CONTENT = 2000;
