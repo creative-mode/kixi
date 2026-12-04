@@ -32,6 +32,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @EnabledIfEnvironmentVariable(named = "KIXI_POSTGRES_TESTS", matches = "true")
 class AnalyticsLeaderboardPostgresIntegrationTest {
     private static final long TEACHER = 122201L;
+    private static final long ENGINE = 122299L;
     private static final long STUDENT = 122202L;
     private static final long OTHER_STUDENT = 122203L;
     private static final long TEACHER_ROW = 122201L;
@@ -84,9 +85,9 @@ class AnalyticsLeaderboardPostgresIntegrationTest {
         sql("DELETE FROM enrollments WHERE account_id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + ")");
         sql("DELETE FROM teaching_assignments WHERE teacher_id = " + TEACHER_ROW);
         sql("DELETE FROM teachers WHERE id = " + TEACHER_ROW);
-        sql("DELETE FROM account_roles WHERE account_id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + ")");
+        sql("DELETE FROM account_roles WHERE account_id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + "," + ENGINE + ")");
         sql("DELETE FROM users WHERE account_id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + ")");
-        sql("DELETE FROM accounts WHERE id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + ")");
+        sql("DELETE FROM accounts WHERE id IN (" + TEACHER + "," + STUDENT + "," + OTHER_STUDENT + "," + ENGINE + ")");
         sql("DELETE FROM questions WHERE id = " + QUESTION);
         sql("DELETE FROM statements WHERE id = " + STATEMENT);
         sql("DELETE FROM classes WHERE id IN (" + CLASS + "," + OTHER_CLASS + ")");
@@ -112,7 +113,9 @@ class AnalyticsLeaderboardPostgresIntegrationTest {
         sql("INSERT INTO accounts (id, username, email, password_hash, email_verified, active) VALUES "
                 + "(" + TEACHER + ", 'teacher-analytics-122', 'teacher-analytics-122@kixi.test', 'x', true, true),"
                 + "(" + STUDENT + ", 'student-analytics-122', 'student-analytics-122@kixi.test', 'x', true, true),"
-                + "(" + OTHER_STUDENT + ", 'student-other-analytics-122', 'student-other-analytics-122@kixi.test', 'x', true, true)");
+                + "(" + OTHER_STUDENT + ", 'student-other-analytics-122', 'student-other-analytics-122@kixi.test', 'x', true, true),"
+                + "(" + ENGINE + ", 'engine-analytics-122', 'engine-analytics-122@kixi.test', 'x', true, true)");
+        role(ENGINE, "INTEGRATION");
         role(TEACHER, "TEACHER");
         role(STUDENT, "STUDENT");
         role(OTHER_STUDENT, "STUDENT");
@@ -166,7 +169,7 @@ class AnalyticsLeaderboardPostgresIntegrationTest {
         bearer(teacherToken).patch().uri("/api/v1/simulation-answers/" + answerId + "/grade")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"scoreObtained\":4}")
                 .exchange().expectStatus().isEqualTo(409);
-        bearer(jwtService.generateToken(TEACHER + 1000, List.of("INTEGRATION"))).put().uri("/api/v1/simulation-answers/" + answerId + "/ai-grade")
+        bearer(jwtService.generateToken(ENGINE, List.of("INTEGRATION"))).put().uri("/api/v1/simulation-answers/" + answerId + "/ai-grade")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"scoreObtained\":4,\"feedback\":\"Boa resposta\"}")
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.reviewStatus").isEqualTo("AI_GRADED")
