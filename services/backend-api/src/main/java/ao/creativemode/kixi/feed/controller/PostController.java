@@ -11,7 +11,10 @@ import ao.creativemode.kixi.feed.dto.postReaction.PostReactionSetRequest;
 import ao.creativemode.kixi.feed.dto.postReaction.PostReactionToggleResponse;
 import ao.creativemode.kixi.feed.dto.postReport.PostReportRequest;
 import ao.creativemode.kixi.feed.dto.postReport.PostReportResponse;
+import ao.creativemode.kixi.feed.dto.share.ShareRequest;
 import ao.creativemode.kixi.feed.service.PostService;
+import ao.creativemode.kixi.feed.service.PostShareService;
+import org.springframework.http.ResponseEntity;
 import ao.creativemode.kixi.shared.service.CurrentAccountService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -32,10 +35,34 @@ public class PostController {
 
     private final PostService postService;
     private final CurrentAccountService current;
+    private final PostShareService shareService;
 
-    public PostController(PostService postService, CurrentAccountService current) {
+    public PostController(PostService postService, CurrentAccountService current, PostShareService shareService) {
         this.postService = postService;
         this.current = current;
+        this.shareService = shareService;
+    }
+
+    /**
+     * Shares a post (kixi#700): without {@code comment} a simple share (idempotent: repeating it answers 200 with the
+     * share that already exists), with one a quote. Sharing a share shares the original. 201 when a share was made.
+     */
+    @PostMapping("/{postId}/shares")
+    public Mono<ResponseEntity<PostResponse>> sharePost(
+            @PathVariable Long postId,
+            @Valid @RequestBody(required = false) ShareRequest request
+    ) {
+        return current.requiredAccountId()
+                .flatMap(accountId -> shareService.share(postId, accountId, request == null ? new ShareRequest() : request)
+                        .flatMap(result -> postService.respond(result.share(), accountId)
+                                .map(body -> ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(body))));
+    }
+
+    /** Undoes the caller's simple share of the post. Safe to repeat: 204 either way. */
+    @DeleteMapping("/{postId}/shares")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public Mono<Void> unsharePost(@PathVariable Long postId) {
+        return current.requiredAccountId().flatMap(accountId -> shareService.unshare(postId, accountId));
     }
 
     /** Feed restricted to the caller's own school; optional params only narrow further inside it. */
@@ -49,6 +76,12 @@ public class PostController {
     ) {
         return current.requiredAccountId()
                 .flatMapMany(accountId -> postService.getFeed(accountId, schoolYearId, courseId, classId, page, limit));
+    }
+
+    /** One post by id, for the «open the original» link of a share (kixi#700): same reach as reacting to it. */
+    @GetMapping("/{postId}")
+    public Mono<PostResponse> getPost(@PathVariable Long postId) {
+        return current.requiredAccountId().flatMap(accountId -> postService.getPost(postId, accountId));
     }
 
     @GetMapping("/count")
