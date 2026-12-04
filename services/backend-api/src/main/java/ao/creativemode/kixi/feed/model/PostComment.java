@@ -51,6 +51,14 @@ public class PostComment {
     @Column("edited_at")
     private LocalDateTime editedAt;
 
+    /** The top-level comment this one answers; null for a top-level comment (replies go two levels deep at most). */
+    @Column("parent_comment_id")
+    private Long parentCommentId;
+
+    /** Who wrote the comment this one was actually addressed to (the root or another reply); drives «respondeu ao teu comentário». */
+    @Column("reply_to_account_id")
+    private Long replyToAccountId;
+
     @Column("deleted_at")
     private LocalDateTime deletedAt;
 

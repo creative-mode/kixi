@@ -599,6 +599,199 @@ class FeedPostgresIntegrationTest {
                 .exchange().expectStatus().isNoContent();
     }
 
+    // ── Respostas aninhadas ───────────────────────────────────────────────
+
+    private long commentId(String token, long postId, String content, Long parent) {
+        AtomicLong id = new AtomicLong();
+        bearer(token).post().uri("/api/v1/feed/posts/" + postId + "/comments")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"content\":\"" + content + "\"" + (parent == null ? "" : ",\"parentCommentId\":" + parent) + "}")
+                .exchange().expectStatus().isCreated().expectBody()
+                .jsonPath("$.id").value(value -> id.set(((Number) value).longValue()));
+        return id.get();
+    }
+
+    private void resetRateLimits() {
+        sql("DELETE FROM feed_rate_limits WHERE rate_key IN ('account:" + STUDENT + "','account:" + OTHER_STUDENT
+                + "','account:" + CLASSMATE + "','account:" + ADMIN + "')");
+    }
+
+    @Test
+    void repliesAreNestedCountedPagedAndAnsweringAReplyHangsFromTheRoot() {
+        long post = createPost(studentToken, "Um fio de conversa");
+        long root = commentId(classmateToken, post, "Raiz", null);
+        long first = commentId(studentToken, post, "R1", root);
+        // Responder a uma resposta liga-a à raiz e guarda a quem se respondeu.
+        bearer(classmateToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"content\":\"@Ana N. R2\",\"parentCommentId\":" + first + "}")
+                .exchange().expectStatus().isCreated().expectBody()
+                .jsonPath("$.parentCommentId").isEqualTo((int) root)
+                .jsonPath("$.replyToAccountId").isEqualTo((int) STUDENT);
+        commentId(studentToken, post, "R3", root);
+        commentId(studentToken, post, "Outra raiz", null);
+
+        // Total do post inclui as respostas.
+        bearer(studentToken).get().uri("/api/v1/feed/posts?page=1&limit=1")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$[0].commentCount").isEqualTo(5);
+
+        // A listagem só tem os comentários de topo, com replyCount e as 2 primeiras respostas.
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.length()").isEqualTo(2)
+                .jsonPath("$[0].id").isEqualTo((int) root)
+                .jsonPath("$[0].replyCount").isEqualTo(3)
+                .jsonPath("$[0].replies.length()").isEqualTo(2)
+                .jsonPath("$[0].replies[0].content").isEqualTo("R1")
+                .jsonPath("$[0].replies[1].content").isEqualTo("@Ana N. R2")
+                .jsonPath("$[1].replyCount").isEqualTo(0)
+                .jsonPath("$[1].replies.length()").isEqualTo(0);
+
+        // Paginação de topo e de respostas.
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments?page=2&limit=1")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.length()").isEqualTo(1).jsonPath("$[0].content").isEqualTo("Outra raiz");
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/replies?page=2&limit=2")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.length()").isEqualTo(1).jsonPath("$[0].content").isEqualTo("R3")
+                .jsonPath("$[0].mine").isEqualTo(true);
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/replies?limit=500")
+                .exchange().expectStatus().isBadRequest();
+        // Só há respostas de comentários de topo; uma resposta não tem fio próprio.
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + first + "/replies")
+                .exchange().expectStatus().isNotFound();
+        // Uma só resposta, para os deep links, diz de que fio é.
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + first)
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.parentCommentId").isEqualTo((int) root);
+        bearer(otherStudentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + first)
+                .exchange().expectStatus().isNotFound();
+        // Outro colégio não lê o fio.
+        bearer(otherStudentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/replies")
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void replyValidationAndOnlyTopLevelCommentsCanBeAccepted() {
+        long post = createPost(studentToken, "Um fio de conversa");
+        long otherPost = createPost(studentToken, "Outra conversa qualquer");
+        long root = commentId(classmateToken, post, "Raiz", null);
+        long foreign = commentId(classmateToken, otherPost, "De outro post", null);
+        long reply = commentId(studentToken, post, "R1", root);
+
+        // Pai de outro post, pai inexistente e conteúdo vazio.
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":" + foreign + "}")
+                .exchange().expectStatus().isNotFound();
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":99999999}")
+                .exchange().expectStatus().isNotFound();
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"  \",\"parentCommentId\":" + root + "}")
+                .exchange().expectStatus().isBadRequest();
+        // Quem não vê o post não responde.
+        bearer(otherStudentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":" + root + "}")
+                .exchange().expectStatus().isNotFound();
+
+        // Resposta aceite é só de topo.
+        bearer(studentToken).patch().uri("/api/v1/feed/posts/" + post + "/comments/" + reply + "/accept")
+                .exchange().expectStatus().isBadRequest();
+        bearer(studentToken).patch().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/accept")
+                .exchange().expectStatus().isOk();
+
+        // O autor edita e apaga a própria resposta; o contador desce e o replyCount também.
+        bearer(studentToken).put().uri("/api/v1/feed/posts/" + post + "/comments/" + reply)
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"R1 editada\"}")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.parentCommentId").isEqualTo((int) root).jsonPath("$.edited").isEqualTo(true);
+        bearer(classmateToken).delete().uri("/api/v1/feed/posts/" + post + "/comments/" + reply)
+                .exchange().expectStatus().is4xxClientError();
+        bearer(studentToken).delete().uri("/api/v1/feed/posts/" + post + "/comments/" + reply)
+                .exchange().expectStatus().isNoContent();
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$[0].replyCount").isEqualTo(0).jsonPath("$[0].replies.length()").isEqualTo(0);
+    }
+
+    @Test
+    void aDeletedParentBecomesAPlaceholderWhileItHasRepliesAndVanishesWithout() {
+        long post = createPost(studentToken, "Um fio de conversa");
+        long withReplies = commentId(classmateToken, post, "Segredo", null);
+        long alone = commentId(classmateToken, post, "Sozinho", null);
+        long reply = commentId(studentToken, post, "Resposta", withReplies);
+        bearer(classmateToken).delete().uri("/api/v1/feed/posts/" + post + "/comments/" + withReplies)
+                .exchange().expectStatus().isNoContent();
+        bearer(classmateToken).delete().uri("/api/v1/feed/posts/" + post + "/comments/" + alone)
+                .exchange().expectStatus().isNoContent();
+
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.length()").isEqualTo(1)
+                .jsonPath("$[0].id").isEqualTo((int) withReplies)
+                .jsonPath("$[0].deleted").isEqualTo(true)
+                .jsonPath("$[0].content").doesNotExist()
+                .jsonPath("$[0].authorAccountId").doesNotExist()
+                .jsonPath("$[0].displayName").doesNotExist()
+                .jsonPath("$[0].replyCount").isEqualTo(1)
+                .jsonPath("$[0].replies[0].content").isEqualTo("Resposta");
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + withReplies + "/replies")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(1);
+        // A resposta continua a contar no post; não se responde a um comentário eliminado, mas responde-se à resposta (liga à raiz).
+        bearer(studentToken).get().uri("/api/v1/feed/posts?page=1&limit=1")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$[0].commentCount").isEqualTo(1);
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":" + withReplies + "}")
+                .exchange().expectStatus().isNotFound();
+        bearer(classmateToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"@Ana N. ok\",\"parentCommentId\":" + reply + "}")
+                .exchange().expectStatus().isCreated().expectBody().jsonPath("$.parentCommentId").isEqualTo((int) withReplies);
+
+        // Apagadas todas as respostas, o marcador some.
+        bearer(studentToken).delete().uri("/api/v1/feed/posts/" + post + "/comments/" + reply).exchange().expectStatus().isNoContent();
+        sql("UPDATE post_comments SET deleted_at = now() WHERE parent_comment_id = " + withReplies);
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(0);
+    }
+
+    @Test
+    void blockedAuthorsAndModeratedCommentsLeaveTheThread() {
+        long post = createPost(studentToken, "Um fio de conversa");
+        long root = commentId(studentToken, post, "Raiz", null);
+        long fromClassmate = commentId(classmateToken, post, "Do colega", root);
+        commentId(studentToken, post, "Minha", root);
+        long hiddenRoot = commentId(studentToken, post, "Raiz moderada", null);
+        commentId(classmateToken, post, "Sob a moderada", hiddenRoot);
+
+        // Bloqueio entre STUDENT e CLASSMATE: o colega some do fio e do replyCount, e não se responde a ele.
+        sql("INSERT INTO moderation_blocks (account_low, account_high) VALUES (" + Math.min(STUDENT, CLASSMATE) + ", " + Math.max(STUDENT, CLASSMATE) + ")");
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$[0].replyCount").isEqualTo(1).jsonPath("$[0].replies.length()").isEqualTo(1)
+                .jsonPath("$[0].replies[0].content").isEqualTo("Minha");
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/replies")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(1);
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":" + fromClassmate + "}")
+                .exchange().expectStatus().isNotFound();
+        sql("DELETE FROM moderation_blocks WHERE account_low = " + Math.min(STUDENT, CLASSMATE));
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + root + "/replies")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(2);
+
+        // Moderar a raiz leva o fio consigo: nem listagem, nem respostas, nem contador, nem nova resposta.
+        resetRateLimits();
+        bearer(adminToken).patch().uri("/api/v1/feed/posts/" + post + "/comments/" + hiddenRoot + "/hide")
+                .exchange().expectStatus().is2xxSuccessful();
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.length()").isEqualTo(1);
+        bearer(studentToken).get().uri("/api/v1/feed/posts/" + post + "/comments/" + hiddenRoot + "/replies")
+                .exchange().expectStatus().isNotFound();
+        bearer(studentToken).post().uri("/api/v1/feed/posts/" + post + "/comments")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"content\":\"x\",\"parentCommentId\":" + hiddenRoot + "}")
+                .exchange().expectStatus().isNotFound();
+        bearer(studentToken).get().uri("/api/v1/feed/posts?page=1&limit=1")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$[0].commentCount").isEqualTo(3);
+    }
+
     /** The comments of a post the database still considers visible, hidden or not. */
     private long visibleComments(long postId) {
         Long count = database.sql("SELECT COUNT(*) FROM post_comments"
