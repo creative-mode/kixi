@@ -150,6 +150,23 @@ Definido por `CorsConfig` a partir de `APP_CORS_ALLOWED_ORIGINS` (lista separada
 
 Em produção o valor é `https://kixi.creativemode.ao` (uma origem exata, lida do contentor `backend-api`). Está certo: como há credenciais, nunca se usa `*`, e as outras apps (aluno e gestor) falam com o backend a partir do servidor Next, não do navegador. Cobertura: `CorsSecurityIntegrationTest`. Ao acrescentar um domínio, acrescentá-lo à variável, nunca relaxar o código.
 
+## Partilhar publicações (kixi#700)
+
+`POST /api/v1/feed/posts/{id}/shares` (`{comment?, classId?}`), `DELETE /api/v1/feed/posts/{id}/shares` e `GET /api/v1/feed/shares/received`: qualquer conta autenticada, como o resto do feed (`/api/v1/feed/**`); sem sessão, 401. O que decide é o serviço, não o papel:
+
+| Regra | Resposta |
+|---|---|
+| Só se partilha o que o utilizador já vê: uma publicação do seu âmbito (turma, curso ou ano da sua escola) ou uma que o autor abriu a todo o Kixi (`shared_publicly`). Qualquer outra, uma apagada, escondida ou denunciada (2 ou mais denúncias), ou de alguém bloqueado (nos dois sentidos) | 404, igual a uma publicação que não existe |
+| As próprias publicações e as automáticas | 400 |
+| Conta sem turma (não há onde pôr a partilha) | 403 |
+| Comentário com mais de 2000 caracteres | 400 |
+| Partilhar uma partilha ou uma citação | partilha-se o original (nunca há cadeias) |
+| Partilha simples repetida | 200 com a partilha que já existe (idempotente); a primeira é 201; citações podem ser várias |
+| Desfazer (`DELETE`) | 204, repetível; só apaga a partilha simples de quem pede; uma citação apaga-se como qualquer publicação |
+| Editar uma partilha ou citação, ou criá-la por `POST /feed/posts` com tipo `SHARE`/`QUOTE` | 409 / 400 |
+
+A partilha é uma linha de `posts` (tipo `share` ou `quote`, `shared_post_id`) na turma de quem partilha, nunca pública: o âmbito é o mais restrito dos dois. As listagens (`GET /feed/posts`, `/feed/recommended`) só a devolvem a quem também pode ver o original e que não esteja bloqueado com o autor dele. Com o original apagado, escondido ou denunciado, a partilha simples sai das listagens e a citação fica com `sharedPost.available = false` (só o id: nada do conteúdo sai). Denúncias, reações e comentários aplicam-se à partilha como a qualquer publicação; o ranking e a gamificação não contam publicações nem partilhas. Cobertura: `PostSharePostgresIntegrationTest`, `PostShareServiceTest`, `PostControllerHttpTest`.
+
 ## Isolamento entre alunos
 
 `StudentIsolationPostgresIntegrationTest` percorre, com o aluno A, cada rota de simulações e respostas sobre recursos do aluno B (ler, alterar, submeter, apagar, avaliar) e exige 401, 403 ou 404 sem alterar nada. Encontrou que uma simulação livre de outro aluno respondia 400 ("Id must not be null") em vez de 404, o que permitia distinguir ids existentes de inexistentes; corrigido em `SimulationService.authorize`. Uma rota nova entra na lista de `routesOfStudentB`.

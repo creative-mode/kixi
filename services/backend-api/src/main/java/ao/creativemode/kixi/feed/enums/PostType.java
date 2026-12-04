@@ -13,7 +13,11 @@ public enum PostType {
     SIMULATION("simulation"),
     STUDY_CARD("study_card"),
     SOLUTION("solution"),
-    CHALLENGE("challenge");
+    CHALLENGE("challenge"),
+    /** A simple share of another post (kixi#700): no text of its own, the original goes embedded. */
+    SHARE("share"),
+    /** A share with the sharer's own comment (kixi#700). */
+    QUOTE("quote");
 
     private final String value;
 
@@ -25,6 +29,11 @@ public enum PostType {
     /** Types that only make sense as a built post (issue #347): they need blocks. */
     public boolean usesBlocks() {
         return this == STUDY_CARD || this == SOLUTION || this == CHALLENGE;
+    }
+
+    /** SHARE and QUOTE are made only by {@code POST /posts/{id}/shares}, never through the generic create. */
+    public boolean isShare() {
+        return this == SHARE || this == QUOTE;
     }
 
     public static PostType fromValue(String value) {

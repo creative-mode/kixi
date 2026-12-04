@@ -22,7 +22,11 @@ import ao.creativemode.kixi.feed.dto.postReport.PostReportResponse;
 import ao.creativemode.kixi.feed.enums.PostReactionType;
 import ao.creativemode.kixi.feed.enums.PostType;
 import ao.creativemode.kixi.feed.exception.FeedRateLimitException;
+import ao.creativemode.kixi.feed.dto.share.ShareRequest;
+import ao.creativemode.kixi.feed.dto.share.SharedPostView;
+import ao.creativemode.kixi.feed.model.Post;
 import ao.creativemode.kixi.feed.service.PostService;
+import ao.creativemode.kixi.feed.service.PostShareService;
 import ao.creativemode.kixi.identity.config.CorsConfig;
 import ao.creativemode.kixi.identity.config.CorsProperties;
 import ao.creativemode.kixi.identity.config.SecurityConfig;
@@ -66,6 +70,9 @@ class PostControllerHttpTest {
     @MockBean
     private PostService service;
 
+    @MockBean
+    private PostShareService shareService;
+
     @Test
     void allFeedOperationsRequireAuthentication() {
         client.get().uri("/api/v1/feed/posts").exchange().expectStatus().isUnauthorized();
@@ -81,6 +88,44 @@ class PostControllerHttpTest {
         client.delete().uri("/api/v1/feed/posts/1").exchange().expectStatus().isUnauthorized();
         client.put().uri("/api/v1/feed/posts/1/comments/2").exchange().expectStatus().isUnauthorized();
         client.delete().uri("/api/v1/feed/posts/1/comments/2").exchange().expectStatus().isUnauthorized();
+        client.post().uri("/api/v1/feed/posts/1/shares").exchange().expectStatus().isUnauthorized();
+        client.delete().uri("/api/v1/feed/posts/1/shares").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/v1/feed/shares/received").exchange().expectStatus().isUnauthorized();
+    }
+
+    /** kixi#700: a first share is 201 with the embedded original; repeating it is 200; undoing is 204. */
+    @Test
+    void sharingAPostAnswers201ThenIdempotent200AndUndoIs204() {
+        Post share = Post.builder().id(55L).authorAccountId(42L).sharedPostId(9L).type("share").build();
+        PostResponse response = post(55L).withShares(1L, true, new SharedPostView(
+                9L, true, 7L, "Ana N.", null, "topic", "Title", "A useful topic", null, null));
+        when(shareService.share(eq(9L), eq(42L), any(ShareRequest.class)))
+                .thenReturn(Mono.just(new PostShareService.Result(share, true)))
+                .thenReturn(Mono.just(new PostShareService.Result(share, false)));
+        when(service.respond(share, 42L)).thenReturn(Mono.just(response));
+        when(shareService.unshare(9L, 42L)).thenReturn(Mono.empty());
+
+        client.mutateWith(studentJwt()).post().uri("/api/v1/feed/posts/9/shares")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"comment\":\"Vale a pena\"}")
+                .exchange().expectStatus().isCreated().expectBody()
+                .jsonPath("$.shareCount").isEqualTo(1)
+                .jsonPath("$.sharedByMe").isEqualTo(true)
+                .jsonPath("$.sharedPost.id").isEqualTo(9);
+        client.mutateWith(studentJwt()).post().uri("/api/v1/feed/posts/9/shares")
+                .exchange().expectStatus().isOk();
+        client.mutateWith(studentJwt()).delete().uri("/api/v1/feed/posts/9/shares")
+                .exchange().expectStatus().isNoContent();
+    }
+
+    @Test
+    void aShareRefusedByTheServiceKeepsItsStatus() {
+        when(shareService.share(eq(9L), eq(42L), any(ShareRequest.class)))
+                .thenReturn(Mono.error(ApiException.notFound("Post not found")));
+        client.mutateWith(studentJwt()).post().uri("/api/v1/feed/posts/9/shares")
+                .exchange().expectStatus().isNotFound();
+        client.mutateWith(studentJwt()).post().uri("/api/v1/feed/posts/9/shares")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"comment\":\"" + "x".repeat(2001) + "\"}")
+                .exchange().expectStatus().isBadRequest();
     }
 
     @Test

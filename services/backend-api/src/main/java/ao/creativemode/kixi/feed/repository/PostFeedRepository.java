@@ -163,11 +163,7 @@ public class PostFeedRepository {
         where.add("institution_id = ANY(:institutionIds)");
         // Course and school year are matched together with their institution, never
         // from flat sets: a course id held in school A must not open school B's posts.
-        where.add("(class_id = ANY(:classIds) OR EXISTS (SELECT 1 FROM unnest("
-                + ":placementInstitutionIds::bigint[], :placementCourseIds::bigint[], :placementSchoolYearIds::bigint[]) "
-                + "AS held(institution_id, course_id, school_year_id) "
-                + "WHERE held.institution_id = posts.institution_id "
-                + "AND (held.course_id = posts.course_id OR held.school_year_id = posts.school_year_id)))");
+        where.add("(class_id = ANY(:classIds) OR " + placementCover("posts") + ")");
         binds.put("institutionIds", toArray(scope.institutionIds()));
         binds.put("classIds", toArray(scope.classIds()));
         List<FeedScopeAuthorizer.Placement> placements = List.copyOf(scope.placements());
@@ -189,7 +185,42 @@ public class PostFeedRepository {
             where.add("school_year_id = :schoolYearId");
             binds.put("schoolYearId", schoolYearId);
         }
+        // A share is only seen by whoever could see the original too (kixi#700).
+        where.add(shareVisible(
+                "posts", "CAST(:viewerAccountId AS bigint)",
+                "(o.shared_publicly OR (o.institution_id = ANY(:institutionIds) AND (o.class_id = ANY(:classIds) OR "
+                        + placementCover("o") + ")))"));
+        binds.put("shareReportLimit", SHARE_REPORT_LIMIT);
         return String.join(" AND ", where);
+    }
+
+    /** Reports at which an embedded original is shown as unavailable; the same limit the recommended feed uses. */
+    public static final int SHARE_REPORT_LIMIT = 2;
+
+    /** The held course/school-year placements that reach the post aliased {@code alias}. */
+    static String placementCover(String alias) {
+        return "EXISTS (SELECT 1 FROM unnest("
+                + ":placementInstitutionIds::bigint[], :placementCourseIds::bigint[], :placementSchoolYearIds::bigint[]) "
+                + "AS held(institution_id, course_id, school_year_id) "
+                + "WHERE held.institution_id = " + alias + ".institution_id "
+                + "AND (held.course_id = " + alias + ".course_id OR held.school_year_id = " + alias + ".school_year_id))";
+    }
+
+    /**
+     * The clause that lets a SHARE or QUOTE (aliased {@code share}) through: its original (aliased {@code o}) must be
+     * one the viewer may see ({@code originalReach}), not blocked with the viewer, and, for a simple share, still
+     * live: not deleted, not hidden and not reported {@value #SHARE_REPORT_LIMIT} times. A quote outlives its
+     * original and then shows the «Esta publicação já não está disponível» placeholder; a simple share has nothing
+     * else to show and leaves the feed (the logical cascade).
+     */
+    public static String shareVisible(String share, String viewerAsBigint, String originalReach) {
+        return "(" + share + ".shared_post_id IS NULL OR EXISTS (SELECT 1 FROM posts o WHERE o.id = " + share + ".shared_post_id "
+                + "AND " + originalReach + " "
+                + "AND NOT EXISTS (SELECT 1 FROM moderation_blocks ob "
+                + "WHERE ob.account_low = LEAST(o.author_account_id, " + viewerAsBigint + ") "
+                + "AND ob.account_high = GREATEST(o.author_account_id, " + viewerAsBigint + ")) "
+                + "AND (" + share + ".type = 'quote' OR (o.deleted_at IS NULL AND o.is_hidden = FALSE "
+                + "AND (SELECT COUNT(*) FROM post_reports orr WHERE orr.post_id = o.id) < :shareReportLimit))))";
     }
 
     private static Long[] toArray(Set<Long> ids) {
@@ -234,6 +265,7 @@ public class PostFeedRepository {
                 .editedAt(row.get("edited_at", java.time.LocalDateTime.class))
                 .showScore(row.get("show_score", Boolean.class))
                 .sharedPublicly(row.get("shared_publicly", Boolean.class))
+                .sharedPostId(row.get("shared_post_id", Long.class))
                 .deletedAt(row.get("deleted_at", java.time.LocalDateTime.class))
                 .build();
     }
