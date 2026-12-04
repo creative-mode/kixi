@@ -125,6 +125,25 @@ class PostControllerHttpTest {
         verify(service).listComments(9L, 42L, 1, 20);
     }
 
+    /** A post opens by id, and a post the service refuses is a 404, not a 403 that would confirm it exists. */
+    @Test
+    void readsOnePostById() {
+        when(service.getPost(9L, 42L)).thenReturn(Mono.just(post(9L)));
+        when(service.getPost(10L, 42L)).thenReturn(Mono.error(ApiException.notFound("Post not found")));
+
+        client.mutateWith(studentJwt()).get()
+                .uri("http://localhost/api/v1/feed/posts/9")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.id").isEqualTo(9);
+        client.mutateWith(studentJwt()).get()
+                .uri("http://localhost/api/v1/feed/posts/10")
+                .exchange()
+                .expectStatus().isNotFound();
+        client.get().uri("/api/v1/feed/posts/9").exchange().expectStatus().isUnauthorized();
+    }
+
     /** A page is the caller's to ask for, and it reaches the service. */
     @Test
     void passesTheRequestedPageAndLimitThrough() {

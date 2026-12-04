@@ -126,6 +126,14 @@ public class PostService {
         });
     }
 
+    /** One post by id, with the same visibility as a reaction ({@link #requireReactable}) and the same block wall as the conversation. */
+    public Mono<PostResponse> getPost(Long postId, Long accountId) {
+        return scopeAuthorizer.scopeOf(accountId)
+                .flatMap(scope -> requireReactable(postId, scope))
+                .flatMap(post -> requireNotBlocked(post, accountId))
+                .flatMap(post -> mapToResponse(post, accountId));
+    }
+
     /** Total count of posts for the given scope, with the same server-side isolation as {@link #getFeed}. */
     public Mono<Long> getFeedTotalCount(Long accountId, Long schoolYearId, Long courseId, Long classId) {
         return scopeAuthorizer.scopeOf(accountId)

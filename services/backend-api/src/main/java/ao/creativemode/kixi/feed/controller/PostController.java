@@ -86,6 +86,18 @@ public class PostController {
                 .flatMap(accountId -> postService.setReaction(postId, accountId, request));
     }
 
+    /**
+     * One post by id, for the page that opens it (a link, a notification, a profile).
+     *
+     * <p>Readable the way a reaction is: inside the caller's school, or shared with all of Kixi. Anything else, and a
+     * post whose author is blocked either way, is 404 — never 403, which would confirm the post exists.</p>
+     */
+    @GetMapping("/{postId}")
+    public Mono<PostResponse> getPost(@PathVariable Long postId) {
+        return current.requiredAccountId()
+                .flatMap(accountId -> postService.getPost(postId, accountId));
+    }
+
     @PostMapping("/{postId}/comments")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<PostCommentResponse> addComment(
