@@ -56,6 +56,8 @@ public class RecommendedFeedService {
     private final Clock clock;
     /** Files and links on the posts shown (kixi#678); absent in tests that build the service by hand. */
     private PostAttachmentService attachments;
+    /** Shares of the posts shown (kixi#700); absent in tests that build the service by hand. */
+    private PostShareService shares;
 
     public RecommendedFeedService(
             RecommendedFeedRepository repository, FeedScopeAuthorizer scopeAuthorizer, Clock clock) {
@@ -67,6 +69,11 @@ public class RecommendedFeedService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setPostAttachmentService(PostAttachmentService attachments) {
         this.attachments = attachments;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPostShareService(PostShareService shares) {
+        this.shares = shares;
     }
 
     public Mono<RecommendedFeedResponse> recommended(Long accountId, int page, int size) {
@@ -96,9 +103,10 @@ public class RecommendedFeedService {
                                 return Mono.zip(
                                                 repository.postCandidates(accountId, scope.classIds()).collectList(),
                                                 repository.statementCandidates(accountId, subjectIds).collectList())
-                                        .map(candidates -> assemble(
-                                                viewer, scope, candidates.getT1(), candidates.getT2(), page, size))
-                                        .flatMap(this::withAttachments);
+                                        .flatMap(candidates -> Mono.just(assemble(
+                                                        viewer, scope, candidates.getT1(), candidates.getT2(), page, size))
+                                                .flatMap(this::withAttachments)
+                                                .flatMap(page1 -> withShares(page1, accountId, candidates.getT1())));
                             }));
         });
     }
@@ -141,8 +149,8 @@ public class RecommendedFeedService {
                         row.recentAttempts(), row.myStatus()))
                 .toList();
 
-        List<Ranked> ranked = FeedRecommendationScorer.rank(
-                viewer, postCandidates, statementCandidates, now, MAX_ITEMS);
+        List<Ranked> ranked = withoutRepeatedOriginals(
+                FeedRecommendationScorer.rank(viewer, postCandidates, statementCandidates, now, MAX_ITEMS), postById);
 
         long from = (long) (page - 1) * size;
         if (from >= ranked.size()) {
@@ -154,6 +162,50 @@ public class RecommendedFeedService {
                 .map(entry -> toItem(entry, postById, statementById, scope, viewer.accountId()))
                 .toList();
         return new RecommendedFeedResponse(items, page, size, end < ranked.size());
+    }
+
+    /**
+     * An original and the shares that carry it (or two shares of the same post) are one story, so only the best
+     * ranked of them stays and the feed never shows the same content twice, side by side or apart (kixi#700).
+     */
+    static List<Ranked> withoutRepeatedOriginals(List<Ranked> ranked, Map<Long, PostRow> postById) {
+        Set<Long> seen = new java.util.HashSet<>();
+        List<Ranked> kept = new java.util.ArrayList<>(ranked.size());
+        for (Ranked entry : ranked) {
+            if (RecommendedItem.KIND_POST.equals(entry.kind())) {
+                Post post = postById.get(entry.post().postId()).post();
+                Long story = post.getSharedPostId() != null ? post.getSharedPostId() : post.getId();
+                if (!seen.add(story)) {
+                    continue;
+                }
+            }
+            kept.add(entry);
+        }
+        return kept;
+    }
+
+    /** One read for the share counters and embedded originals of every post on the page. */
+    private Mono<RecommendedFeedResponse> withShares(RecommendedFeedResponse page, Long viewer, List<PostRow> candidates) {
+        if (shares == null) {
+            return Mono.just(page);
+        }
+        Set<Long> ids = page.items().stream().filter(item -> item.post() != null)
+                .map(item -> item.post().id()).collect(Collectors.toSet());
+        List<Post> posts = candidates.stream().map(PostRow::post).filter(p -> ids.contains(p.getId())).toList();
+        if (posts.isEmpty()) {
+            return Mono.just(page);
+        }
+        return shares.infoFor(posts, viewer).map(info -> new RecommendedFeedResponse(
+                page.items().stream().map(item -> {
+                    if (item.post() == null) {
+                        return item;
+                    }
+                    PostShareService.Info found = info.getOrDefault(item.post().id(), PostShareService.Info.NONE);
+                    return new RecommendedItem(item.kind(), item.reason(), item.canComment(),
+                            item.post().withShares(found.shareCount(), found.sharedByMe(), found.sharedPost()),
+                            item.statement());
+                }).toList(),
+                page.page(), page.size(), page.hasMore()));
     }
 
     private static RecommendedItem toItem(

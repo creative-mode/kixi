@@ -131,6 +131,10 @@ public class Post {
     @Column("shared_publicly")
     private Boolean sharedPublicly;
 
+    /** Set on a SHARE or QUOTE: the original post it carries (always a root, never a share itself) (kixi#700). */
+    @Column("shared_post_id")
+    private Long sharedPostId;
+
     @Column("deleted_at")
     private LocalDateTime deletedAt;
 

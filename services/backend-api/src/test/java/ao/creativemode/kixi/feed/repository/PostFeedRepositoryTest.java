@@ -133,4 +133,20 @@ class PostFeedRepositoryTest {
                 .containsEntry("finalScore", 13.0)
                 .containsEntry("pendingReviewCount", 1);
     }
+
+    /** kixi#700: a share only passes when the viewer could see its original too, and the original is not blocked with them. */
+    @Test
+    void aShareNeedsAnOriginalTheViewerCouldSeeAndNotBlocked() {
+        Sql sql = PostFeedRepository.feedSql(SCOPE, 7L, null, null, null, 10, 0);
+
+        assertThat(sql.statement())
+                .contains("posts.shared_post_id IS NULL OR EXISTS (SELECT 1 FROM posts o WHERE o.id = posts.shared_post_id")
+                .contains("o.shared_publicly OR (o.institution_id = ANY(:institutionIds)")
+                .contains("held.institution_id = o.institution_id")
+                .contains("LEAST(o.author_account_id, CAST(:viewerAccountId AS bigint))")
+                .contains("posts.type = 'quote' OR (o.deleted_at IS NULL AND o.is_hidden = FALSE");
+        assertThat(sql.binds()).containsEntry("shareReportLimit", PostFeedRepository.SHARE_REPORT_LIMIT);
+        assertThat(PostFeedRepository.countSql(SCOPE, 7L, null, null, null).statement())
+                .contains("posts.shared_post_id IS NULL OR EXISTS");
+    }
 }
