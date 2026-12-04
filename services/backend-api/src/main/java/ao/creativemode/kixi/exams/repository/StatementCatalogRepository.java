@@ -111,6 +111,18 @@ public class StatementCatalogRepository {
 
         where.add("s.deleted_at IS NULL");
         where.add("s.visible = TRUE");
+        // #690: a statement missing an answer key/gabarito must never appear to students.
+        where.add("""
+            NOT EXISTS (
+                SELECT 1 FROM questions q
+                WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM question_options o
+                      WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM question_options o
+                      WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+            )""".strip());
 
         if (criteria.institutionId() != null) {
             where.add(INSTITUTION + " = :institutionId");

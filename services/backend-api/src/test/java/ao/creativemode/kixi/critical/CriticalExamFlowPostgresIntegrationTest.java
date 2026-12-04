@@ -208,6 +208,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void studentEventsArePersistedAndVisibleOnlyToAuthorizedRoomStaff() {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         AtomicLong simulationId = new AtomicLong();
         bearer(studentToken)
                 .post()
@@ -285,6 +286,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void listFiltersAndPagesInSqlForTheStatementsTeacher() {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         bearer(studentToken)
                 .post()
                 .uri("/api/v1/simulations")
@@ -316,6 +318,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void theIntegrationAccountReadsAnyStudentsSimulationButIsRefusedEverythingElse() {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         bearer(studentToken)
                 .post()
                 .uri("/api/v1/simulations")
@@ -339,6 +342,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void answerSheetsAreReadOnlyForWhoMayWriteTheStatement() {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         String engine = jwtService.generateToken(ENGINE, List.of("INTEGRATION"));
 
         // O aluno é recusado antes de qualquer OCR. (A regra de escrita por turma é a de StatementWriteAccessService,
@@ -433,6 +437,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void rejectsEventsAfterTheDeadlineEvenWhileTheSweepIsDisabled() {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         AtomicLong simulationId = new AtomicLong();
         bearer(studentToken)
                 .post()
@@ -466,6 +471,7 @@ class CriticalExamFlowPostgresIntegrationTest {
     @Test
     void concurrentEventWritesCannotExceedPerSimulationLimit() throws Exception {
         sql("UPDATE statements SET visible = true, needs_review = false WHERE id = " + STATEMENT);
+        sql("UPDATE question_options SET is_correct = true WHERE id = " + RIGHT_OPTION);
         AtomicLong simulationId = new AtomicLong();
         bearer(studentToken)
                 .post()

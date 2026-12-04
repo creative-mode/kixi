@@ -21,6 +21,9 @@ class StatementCatalogRepositoryTest {
         assertThat(sql.select())
                 .contains("s.deleted_at IS NULL")
                 .contains("s.visible = TRUE")
+                // #690: statements without a complete answer key/gabarito must not reach students.
+                .contains("NOT EXISTS")
+                .contains("o.is_correct = TRUE")
                 .contains("ORDER BY s.created_at DESC, s.id DESC")
                 .contains("LIMIT :limit OFFSET :offset")
                 .doesNotContain("CASE");

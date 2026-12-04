@@ -139,6 +139,39 @@ class StatementEmbargoPostgresIntegrationTest {
         assertThat(release(WITH_ROOM)).as("a retenção acaba").isFalse();
     }
 
+    @Test
+    void releaseDoesNotPublishStatementMissingAnswerKey() {
+        // #690: a libertação automática da sala não pode tornar visível um enunciado sem gabarito/chave.
+        long questionId = 519002L;
+        sql("INSERT INTO exam_rooms (id, statement_id, teacher_account_id, starts_at, ends_at, duration_minutes, status) VALUES ("
+                + ROOM + ", " + WITH_ROOM + ", " + TEACHER + ", now(), now() + interval '1 day', 60, 'RUNNING')");
+        sql("INSERT INTO questions (id, statement_id, number, text, question_type, max_score, order_index) VALUES ("
+                + questionId + ", " + WITH_ROOM + ", 1, 'q', 'multiple_choice', 5, 1) ON CONFLICT DO NOTHING");
+        sql("INSERT INTO question_options (id, question_id, option_label, option_text, is_correct, order_index) VALUES "
+                + "(519011, " + questionId + ", 'a', '3', false, 1), "
+                + "(519012, " + questionId + ", 'b', '4', false, 2) ON CONFLICT DO NOTHING");
+        sql("INSERT INTO simulations (id, account_id, statement_id, status, exam_room_id) VALUES ("
+                + SIMULATION + ", " + STUDENT + ", " + WITH_ROOM + ", 'FINISHED', " + ROOM + ")");
+        sql("INSERT INTO simulation_answers (simulation_id, question_id, answer_text, review_status) VALUES ("
+                + SIMULATION + ", " + questionId + ", 'b', 'PENDING_REVIEW')");
+
+        sql("UPDATE exam_rooms SET status = 'CLOSED' WHERE id = " + ROOM);
+        sql("UPDATE simulation_answers SET review_status = 'GRADED' WHERE simulation_id = " + SIMULATION);
+
+        assertThat(visible(WITH_ROOM)).as("sem gabarito, a libertação automática não publica").isFalse();
+        assertThat(release(WITH_ROOM)).as("a intenção de publicar mantém-se retida").isTrue();
+
+        // Quando o gabarito fica completo, a próxima libertação pode publicar.
+        sql("UPDATE question_options SET is_correct = TRUE WHERE id = 519012");
+        database.sql("SELECT release_statement_if_graded(" + WITH_ROOM + ")").fetch().rowsUpdated().block(Duration.ofSeconds(10));
+        assertThat(visible(WITH_ROOM)).as("com gabarito completo, liberta").isTrue();
+        assertThat(release(WITH_ROOM)).isFalse();
+
+        sql("DELETE FROM simulation_answers WHERE simulation_id = " + SIMULATION);
+        sql("DELETE FROM question_options WHERE question_id = " + questionId);
+        sql("DELETE FROM questions WHERE id = " + questionId);
+    }
+
     private boolean visible(long statement) {
         return Boolean.TRUE.equals(database.sql("SELECT visible FROM statements WHERE id = " + statement)
                 .map((row, meta) -> row.get(0, Boolean.class)).one().block(Duration.ofSeconds(10)));
