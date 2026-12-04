@@ -168,6 +168,24 @@ Em produção o valor é `https://kixi.creativemode.ao` (uma origem exata, lida 
 
 A partilha é uma linha de `posts` (tipo `share` ou `quote`, `shared_post_id`) na turma de quem partilha, nunca pública: o âmbito é o mais restrito dos dois. As listagens (`GET /feed/posts`, `/feed/recommended`) só a devolvem a quem também pode ver o original e que não esteja bloqueado com o autor dele. Com o original apagado, escondido ou denunciado, a partilha simples sai das listagens e a citação fica com `sharedPost.available = false` (só o id: nada do conteúdo sai). Denúncias, reações e comentários aplicam-se à partilha como a qualquer publicação; o ranking e a gamificação não contam publicações nem partilhas. Cobertura: `PostSharePostgresIntegrationTest`, `PostShareServiceTest`, `PostControllerHttpTest`.
 
+## Respostas aos comentários
+
+`POST /api/v1/feed/posts/{id}/comments` aceita `parentCommentId` opcional; `GET /api/v1/feed/posts/{id}/comments` devolve só os comentários de topo (com `replyCount` e as 2 primeiras respostas) e `GET /api/v1/feed/posts/{id}/comments/{commentId}/replies?page&limit` devolve mais respostas. Continuam em `/api/v1/feed/**`: qualquer conta autenticada, sem sessão 401; quem decide é o serviço, com as regras do comentário normal (âmbito da escola, bloqueios, limitador de escritas do feed, 1 a 500 caracteres, conteúdo aparado).
+
+| Regra | Resposta |
+|---|---|
+| Profundidade máxima 2: responder a uma resposta liga a nova à raiz do fio (`parentCommentId` = raiz) e guarda em `replyToAccountId` a quem se respondeu | 201 |
+| Só se responde a um comentário visível deste post: de outro post, inexistente, apagado, escondido pela moderação ou escrito por alguém bloqueado (nos dois sentidos) | 404, igual a um comentário que não existe |
+| Post de outro âmbito, ou de autor bloqueado (listar, ler respostas, responder) | 404 |
+| Ler respostas de um comentário que é ele próprio uma resposta, de outro post ou escondido pela moderação | 404 |
+| Aceitar como resposta: só comentários de topo (a de uma resposta é recusada) | 400 |
+| Editar/apagar uma resposta: o autor (ou um moderador do post), como qualquer comentário | 200 / 204 |
+| Moderar (esconder) um comentário de topo leva o fio consigo: o fio e as respostas deixam de se listar, de contar e de aceitar respostas | |
+| Um comentário de topo apagado com respostas visíveis fica na listagem como marcador (`deleted: true`, sem texto, autor nem foto); sem respostas desaparece | |
+| `commentCount` do post conta comentários e respostas visíveis; `replyCount` conta as respostas que o leitor pode ver (sem escondidas, apagadas nem de bloqueados) | |
+
+Cobertura: `FeedPostgresIntegrationTest` (visibilidade, bloqueio, pai apagado, profundidade, contadores, paginação) e `PostServiceTest`.
+
 ## Isolamento entre alunos
 
 `StudentIsolationPostgresIntegrationTest` percorre, com o aluno A, cada rota de simulações e respostas sobre recursos do aluno B (ler, alterar, submeter, apagar, avaliar) e exige 401, 403 ou 404 sem alterar nada. Encontrou que uma simulação livre de outro aluno respondia 400 ("Id must not be null") em vez de 404, o que permitia distinguir ids existentes de inexistentes; corrigido em `SimulationService.authorize`. Uma rota nova entra na lista de `routesOfStudentB`.
