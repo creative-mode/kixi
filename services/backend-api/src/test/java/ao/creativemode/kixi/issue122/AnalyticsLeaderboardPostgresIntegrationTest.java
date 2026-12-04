@@ -162,10 +162,14 @@ class AnalyticsLeaderboardPostgresIntegrationTest {
         bearer(studentToken).get().uri("/api/v1/me/stats").exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.xp").isEqualTo(1);
 
+        // Uma simulação (sem sala) não depende do professor: ele não a corrige à mão, é a IA do motor que a corrige e a nota é final.
         bearer(teacherToken).patch().uri("/api/v1/simulation-answers/" + answerId + "/grade")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"scoreObtained\":4}")
+                .exchange().expectStatus().isEqualTo(409);
+        bearer(jwtService.generateToken(TEACHER + 1000, List.of("INTEGRATION"))).put().uri("/api/v1/simulation-answers/" + answerId + "/ai-grade")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"scoreObtained\":4,\"feedback\":\"Boa resposta\"}")
                 .exchange().expectStatus().isOk().expectBody()
-                .jsonPath("$.reviewStatus").isEqualTo("GRADED")
+                .jsonPath("$.reviewStatus").isEqualTo("AI_GRADED")
                 .jsonPath("$.scoreObtained").isEqualTo(4.0);
 
         bearer(studentToken).get().uri("/api/v1/me/stats").exchange().expectStatus().isOk()
