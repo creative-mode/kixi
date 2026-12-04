@@ -166,7 +166,7 @@ class PostControllerHttpTest {
     void readsTheConversationOfAPost() {
         when(service.listComments(9L, 42L, 1, 20)).thenReturn(Flux.just(
                 new PostCommentResponse(3L, 9L, 42L, "A comment", false, false,
-                        LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", true)));
+                        LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", true, null, null, 0L, java.util.List.of(), false)));
 
         client.mutateWith(studentJwt()).get()
                 .uri("http://localhost/api/v1/feed/posts/9/comments")
@@ -199,7 +199,7 @@ class PostControllerHttpTest {
         when(service.createPost(42L, postRequest)).thenReturn(Mono.just(post(9L)));
         when(service.addComment(9L, 42L, new PostCommentRequest("A comment")))
                 .thenReturn(Mono.just(new PostCommentResponse(3L, 9L, 42L, "A comment", false, false,
-                        LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", false)));
+                        LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", false, null, null, 0L, java.util.List.of(), false)));
         when(service.toggleReaction(9L, 42L, new PostReactionRequest(PostReactionType.APPLAUSE)))
                 .thenReturn(Mono.just(new PostReactionToggleResponse(true)));
         when(service.setReaction(9L, 42L, new PostReactionSetRequest(PostReactionType.APPLAUSE, false)))
@@ -238,7 +238,7 @@ class PostControllerHttpTest {
         when(service.editPost(eq(9L), eq(42L), any(PostEditRequest.class))).thenReturn(Mono.just(post(9L)));
         when(service.deletePost(eq(9L), eq(42L), eq(false))).thenReturn(Mono.empty());
         PostCommentResponse comment = new PostCommentResponse(3L, 9L, 42L, "Corrigido", false, false,
-                LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", true);
+                LocalDateTime.now(), LocalDateTime.now(), true, "Ana N.", "/uploads/images/avatar/ana.jpg", true, null, null, 0L, java.util.List.of(), false);
         when(service.editComment(eq(9L), eq(3L), eq(42L), eq(false), any(PostCommentRequest.class))).thenReturn(Mono.just(comment));
         when(service.deleteComment(eq(9L), eq(3L), eq(42L), eq(false))).thenReturn(Mono.empty());
 
