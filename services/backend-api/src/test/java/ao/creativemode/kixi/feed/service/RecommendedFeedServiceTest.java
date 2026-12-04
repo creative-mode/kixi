@@ -141,4 +141,32 @@ class RecommendedFeedServiceTest {
         StepVerifier.create(service.recommended(7L, 1, 0)).expectError(ApiException.class).verify();
         StepVerifier.create(service.recommended(7L, 1, 500)).expectError(ApiException.class).verify();
     }
+
+    /** kixi#700: the original and the shares that carry it are one story; only the best ranked stays. */
+    @Test
+    void anOriginalAndItsSharesAreShownOnlyOnce() {
+        FeedScope mine = new FeedScope(Set.of(2L), Set.of(99L), Set.of(5L), Set.of(6L));
+        Post original = post(1, 20, 2, 99, true, "doubt");
+        Post share = post(2, 21, 2, 99, true, "share");
+        share.setSharedPostId(1L);
+        Post quote = post(3, 22, 2, 99, true, "quote");
+        quote.setSharedPostId(1L);
+        Post other = post(4, 23, 2, 99, true, "topic");
+        stub(mine, List.of(
+                new PostRow(original, null, null, 1, 0, false, false),
+                new PostRow(share, null, null, 0, 0, false, false),
+                new PostRow(quote, null, null, 0, 0, false, false),
+                new PostRow(other, null, null, 0, 0, false, false)), List.of());
+
+        StepVerifier.create(service.recommended(7L, 1, 10))
+                .assertNext(page -> {
+                    assertThat(page.items()).hasSize(2);
+                    long story = page.items().stream().filter(i -> {
+                        Long id = i.post().id();
+                        return id == 1L || id == 2L || id == 3L;
+                    }).count();
+                    assertThat(story).isEqualTo(1);
+                })
+                .verifyComplete();
+    }
 }

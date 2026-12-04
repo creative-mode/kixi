@@ -84,7 +84,10 @@ public class RecommendedFeedRepository {
      * Candidate posts: the newest public ones plus the newest of the viewer's own classes, each source
      * capped on its own index, then filtered. A post is out when it is the viewer's, hidden, deleted, from
      * a blocked account (either direction) or reported {@value #REPORT_LIMIT} times. Counts come in the same
-     * statement. {@code shared_publicly} is the author's explicit choice to leave the school.
+     * statement. {@code shared_publicly} is the author's explicit choice to leave the school. A share (kixi#700)
+     * is a candidate like any post of its sharer, and only when its original is public or in one of the viewer's
+     * classes, so a share never carries an original to someone who could not see it; it is ranked by the original's
+     * subject and statement.
      */
     static final String POST_CANDIDATES = """
             WITH ids AS (
@@ -102,7 +105,7 @@ public class RecommendedFeedRepository {
             )
             SELECT p.*,
                    sim.statement_id AS statement_id,
-                   COALESCE(NULLIF(TRIM(p.subject), ''), su.name) AS subject_name,
+                   COALESCE(NULLIF(TRIM(COALESCE(orig.subject, p.subject)), ''), su.name) AS subject_name,
                    (SELECT COUNT(*) FROM post_reactions r WHERE r.post_id = p.id) AS reaction_count,
                    (SELECT COUNT(*) FROM post_comments k
                      WHERE k.post_id = p.id AND k.is_hidden = FALSE AND k.deleted_at IS NULL) AS comment_count,
@@ -111,15 +114,18 @@ public class RecommendedFeedRepository {
                    EXISTS (SELECT 1 FROM post_reactions r WHERE r.post_id = p.id AND r.account_id = :viewer) AS has_reacted
               FROM ids
               JOIN posts p ON p.id = ids.id
-              LEFT JOIN simulations sim ON sim.id = p.simulation_id
+              LEFT JOIN posts orig ON orig.id = p.shared_post_id
+              LEFT JOIN simulations sim ON sim.id = COALESCE(orig.simulation_id, p.simulation_id)
               LEFT JOIN statements st ON st.id = sim.statement_id
               LEFT JOIN subjects su ON su.id = st.subject_id
              WHERE NOT EXISTS (SELECT 1 FROM moderation_blocks blk
                                 WHERE blk.account_low = LEAST(p.author_account_id, CAST(:viewer AS bigint))
                                   AND blk.account_high = GREATEST(p.author_account_id, CAST(:viewer AS bigint)))
                AND (SELECT COUNT(*) FROM post_reports rep WHERE rep.post_id = p.id) < :reportLimit
+               AND %s
              ORDER BY p.created_at DESC, p.id DESC
-            """;
+            """.formatted(PostFeedRepository.shareVisible(
+            "p", "CAST(:viewer AS bigint)", "(o.shared_publicly OR o.class_id = ANY(:classIds))"));
 
     /**
      * Candidate statements: the most tried recently, the newest and the newest of the subjects the viewer
@@ -216,6 +222,7 @@ public class RecommendedFeedRepository {
                 .bind("days", POST_DAYS)
                 .bind("cap", POST_CAP)
                 .bind("reportLimit", REPORT_LIMIT)
+                .bind("shareReportLimit", REPORT_LIMIT)
                 .map((row, metadata) -> new PostRow(
                         PostFeedRepository.rowToPost(row),
                         row.get("statement_id", Long.class),

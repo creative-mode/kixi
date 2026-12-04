@@ -17,4 +17,7 @@ public interface PostRepository extends ReactiveCrudRepository<Post, Long> {
     Mono<Post> findByIdAndIsHiddenFalseAndDeletedAtIsNull(Long id);
 
     Mono<Post> findByIdAndDeletedAtIsNull(Long id);
+
+    /** The sharer's live simple share of a post, if any (kixi#700): there is at most one. */
+    Mono<Post> findFirstByAuthorAccountIdAndSharedPostIdAndTypeAndDeletedAtIsNull(Long authorAccountId, Long sharedPostId, String type);
 }
