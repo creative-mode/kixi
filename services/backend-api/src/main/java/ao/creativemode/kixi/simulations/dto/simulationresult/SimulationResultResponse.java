@@ -32,6 +32,8 @@ public record SimulationResultResponse(
         LocalDateTime correctedAt,
         Integer timeSpentSeconds,
         LocalDateTime finishedAt,
+        /** A sala de prova de onde veio a entrega; nulo numa simulação livre (o aluno treina sozinho). Só uma prova de sala aguarda o professor, uma simulação é corrigida pela IA e o resultado é final. */
+        Long examRoomId,
         List<QuestionResult> questions
 ) {
 

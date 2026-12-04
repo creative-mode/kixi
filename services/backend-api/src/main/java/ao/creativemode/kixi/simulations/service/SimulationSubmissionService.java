@@ -255,9 +255,19 @@ public class SimulationSubmissionService {
                 Mono<Simulation> acquiredLock = answerLock == null ? Mono.empty() : answerLock;
                 return acquiredLock
                     .switchIfEmpty(Mono.error(ApiException.notFound("Simulation not found")))
-                    .then(answers.findByIdAndDeletedAtIsNull(answerId)
-                        .switchIfEmpty(Mono.error(ApiException.notFound("Simulation answer not found"))))
-                    .flatMap(lockedAnswer -> gradeLockedAnswer(lockedAnswer, score, accountId, admin, rectify));
+                    .flatMap(locked -> answers.findByIdAndDeletedAtIsNull(answerId)
+                        .switchIfEmpty(Mono.error(ApiException.notFound("Simulation answer not found")))
+                        .flatMap(lockedAnswer -> {
+                            // Uma simulação (o aluno treina sozinho, sem sala) não depende do professor: as abertas são
+                            // corrigidas pela IA e o resultado é final. Só uma prova de sala tem revisão humana. A conta do
+                            // motor e o administrador (`admin` inclui a INTEGRATION) e a rectificação de uma reclamação
+                            // continuam a poder gravar.
+                            if (!rectify && !admin && locked.getExamRoomId() == null) {
+                                return Mono.<SimulationAnswerResponse>error(ApiException.conflict(
+                                    "Uma simulação é corrigida pela IA, sem revisão do professor; só as provas de sala se revêem"));
+                            }
+                            return gradeLockedAnswer(lockedAnswer, score, accountId, admin, rectify);
+                        }));
             });
     }
 
