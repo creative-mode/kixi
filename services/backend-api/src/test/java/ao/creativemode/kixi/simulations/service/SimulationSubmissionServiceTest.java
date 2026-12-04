@@ -60,7 +60,47 @@ class SimulationSubmissionServiceTest {
         service = new SimulationSubmissionService(simulations, answers, questions, options, statements,
                 teachingAuthorizer, cardUpdater);
         when(simulations.claimSubmission(10L)).thenReturn(Mono.just(1));
+        when(simulations.lockForAnswerWriteByAnswerId(30L)).thenReturn(Mono.just(roomSimulation()));
+    }
+
+    /** Uma prova de sala: a única com revisão do professor. {@link #simulation} sem sala é uma simulação livre. */
+    private Simulation roomSimulation() {
+        Simulation simulation = simulation(SimulationStatus.FINISHED);
+        simulation.setExamRoomId(55L);
+        return simulation;
+    }
+
+    @Test
+    void aTeacherCannotGradeAnAnswerOfAFreeSimulation() {
         when(simulations.lockForAnswerWriteByAnswerId(30L)).thenReturn(Mono.just(simulation(SimulationStatus.FINISHED)));
+        when(answers.findByIdAndDeletedAtIsNull(30L)).thenReturn(Mono.just(pendingAnswer()));
+
+        StepVerifier.create(service.grade(30L, 4.5, 7L, false))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(ApiException.class);
+                    assertThat(((ApiException) error).getStatus().value()).isEqualTo(409);
+                })
+                .verify();
+        verify(answers, never()).save(any());
+        verifyNoInteractions(teachingAuthorizer);
+    }
+
+    @Test
+    void theAiGradeOfAFreeSimulationIsFinal() {
+        when(simulations.lockForAnswerWriteByAnswerId(30L)).thenReturn(Mono.just(simulation(SimulationStatus.FINISHED)));
+        SimulationAnswer pending = pendingAnswer();
+        Question question = question(2L, 5);
+        when(answers.findByIdAndDeletedAtIsNull(30L)).thenReturn(Mono.just(pending));
+        when(questions.findByIdAndDeletedAtIsNull(2L)).thenReturn(Mono.just(question));
+        when(answers.save(any())).thenAnswer(call -> Mono.just(call.getArgument(0)));
+        when(simulations.findByIdAndDeletedAtIsNull(10L)).thenReturn(Mono.just(simulation(SimulationStatus.FINISHED)));
+        when(answers.findAllBySimulationIdInAndDeletedAtIsNull(List.of(10L))).thenReturn(Flux.just(pending));
+        when(simulations.save(any())).thenAnswer(call -> Mono.just(call.getArgument(0)));
+
+        StepVerifier.create(service.aiGrade(30L, 4.0, "Bom", "PARCIAL", 0.9))
+                .assertNext(response -> assertThat(response.reviewStatus()).isEqualTo(SimulationAnswerStatus.AI_GRADED))
+                .verifyComplete();
+        verify(cardUpdater).refresh(10L, 4.0, 0);
     }
 
     @Test

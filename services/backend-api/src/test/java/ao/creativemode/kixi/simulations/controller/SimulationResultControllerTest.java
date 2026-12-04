@@ -218,6 +218,7 @@ class SimulationResultControllerTest {
                 null,
                 1800,
                 LocalDateTime.now(),
+                null,
                 List.of(new SimulationResultResponse.QuestionResult(
                         20L, 1, "Qual?", "multiple_choice", 5.0, "because B is right",
                         31L, 30L, null, 0.0f, false, null,
@@ -229,7 +230,7 @@ class SimulationResultControllerTest {
 
     private SimulationResultResponse hiddenResult() {
         return new SimulationResultResponse(SIMULATION_ID, SimulationStatus.FINISHED, null, null, 1, null, null, null,
-                1800, LocalDateTime.now(), List.of(new SimulationResultResponse.QuestionResult(
+                1800, LocalDateTime.now(), null, List.of(new SimulationResultResponse.QuestionResult(
                         20L, 1, "Qual?", "multiple_choice", 5.0, null, null, 30L, null, null, null, null,
                         List.of(new SimulationResultResponse.OptionResult(30L, "A", "A text", null)),
                         null, null, null)));
