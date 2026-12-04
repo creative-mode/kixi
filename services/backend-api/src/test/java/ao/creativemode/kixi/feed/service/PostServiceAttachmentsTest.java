@@ -63,7 +63,7 @@ class PostServiceAttachmentsTest {
             p.setId(500L);
             return Mono.just(p);
         });
-        when(comments.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(comments.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactions.existsByPostIdAndAccountId(any(), eq(ME))).thenReturn(Mono.just(false));
     }
 

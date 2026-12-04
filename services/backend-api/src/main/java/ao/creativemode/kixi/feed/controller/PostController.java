@@ -145,6 +145,25 @@ public class PostController {
                 .flatMapMany(accountId -> postService.listComments(postId, accountId, page, limit));
     }
 
+    /** One comment (or reply) the reader may see; the client uses it to open a deep link to a reply. */
+    @GetMapping("/{postId}/comments/{commentId}")
+    public Mono<PostCommentResponse> getComment(@PathVariable Long postId, @PathVariable Long commentId) {
+        return current.requiredAccountId()
+                .flatMap(accountId -> postService.getComment(postId, commentId, accountId));
+    }
+
+    /** More replies of a top-level comment (the listing embeds the first two), oldest first. */
+    @GetMapping("/{postId}/comments/{commentId}/replies")
+    public Flux<PostCommentResponse> listReplies(
+            @PathVariable Long postId,
+            @PathVariable Long commentId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int limit
+    ) {
+        return current.requiredAccountId()
+                .flatMapMany(accountId -> postService.listReplies(postId, commentId, accountId, page, limit));
+    }
+
     @PostMapping("/{postId}/reports")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<PostReportResponse> reportPost(

@@ -306,18 +306,38 @@ public class PostService {
                                 .thenReturn(new PostReactionToggleResponse(false)));
     }
 
+    /** How many replies come embedded in each top-level comment of the listing; the rest is read with {@link #listReplies}. */
+    public static final int PREVIEW_REPLIES = 2;
+
+    /** Where a new comment hangs: nowhere (top level) or under a root comment, answering {@code replyToAccountId}. */
+    private record Parent(Long rootId, Long replyToAccountId) {
+        static final Parent NONE = new Parent(null, null);
+    }
+
+    /**
+     * Writes a comment, or a reply when {@code parentCommentId} is given.
+     *
+     * <p>Threads are two levels deep (comment, reply): answering a reply attaches the new one to the reply's root and
+     * remembers who was answered in {@code reply_to_account_id}, so «Fulano respondeu ao teu comentário» still
+     * reaches the right person. The comment answered must belong to this post and be visible to the writer: a hidden,
+     * deleted, foreign or blocked-author one is the same 404 as a comment that does not exist. The rate limiter,
+     * length validation and trimming are those of a plain comment.</p>
+     */
     @Transactional
     public Mono<PostCommentResponse> addComment(Long postId, Long accountId, PostCommentRequest request) {
         return rateLimiter.check(accountId)
                 .then(scopeAuthorizer.scopeOf(accountId))
                 .flatMap(scope -> requireVisible(postId, scope))
                 .flatMap(post -> requireNotBlocked(post, accountId))
-                .flatMap(post -> {
+                .flatMap(post -> resolveParent(postId, accountId, request.parentCommentId()))
+                .flatMap(parent -> {
                     PostComment comment = new PostComment();
                     comment.setPostId(postId);
                     comment.setAuthorAccountId(accountId);
                     comment.setContent(request.content().trim());
                     comment.setIsHidden(false);
+                    comment.setParentCommentId(parent.rootId());
+                    comment.setReplyToAccountId(parent.replyToAccountId());
                     LocalDateTime now = LocalDateTime.now(clock);
                     comment.setCreatedAt(now);
                     comment.setUpdatedAt(now);
@@ -326,8 +346,37 @@ public class PostService {
                 .flatMap(saved -> toCommentResponse(saved, accountId));
     }
 
+    private Mono<Parent> resolveParent(Long postId, Long accountId, Long parentCommentId) {
+        if (parentCommentId == null) {
+            return Mono.just(Parent.NONE);
+        }
+        return commentRepository.findByIdAndPostIdAndDeletedAtIsNull(parentCommentId, postId)
+                .filter(target -> !Boolean.TRUE.equals(target.getIsHidden()))
+                .switchIfEmpty(Mono.error(ApiException.notFound("Comment not found")))
+                .flatMap(target -> blockedAccounts.blockedBetween(accountId, target.getAuthorAccountId())
+                        .flatMap(blocked -> blocked
+                                ? Mono.<PostComment>error(ApiException.notFound("Comment not found"))
+                                : Mono.just(target)))
+                .flatMap(target -> {
+                    if (target.getParentCommentId() == null) {
+                        return Mono.just(new Parent(target.getId(), target.getAuthorAccountId()));
+                    }
+                    // Answering a reply: the thread stays two levels deep, so it hangs from the root, which must still stand
+                    // (a deleted root is only a placeholder and keeps its replies; a moderated one takes the thread with it).
+                    return commentRepository.findById(target.getParentCommentId())
+                            .filter(root -> !Boolean.TRUE.equals(root.getIsHidden()))
+                            .switchIfEmpty(Mono.error(ApiException.notFound("Comment not found")))
+                            .thenReturn(new Parent(target.getParentCommentId(), target.getAuthorAccountId()));
+                });
+    }
+
     /**
-     * The conversation on a post, oldest first.
+     * The conversation on a post: its top-level comments, oldest first, one page at a time.
+     *
+     * <p>Each comes with {@code replyCount} and its first {@value #PREVIEW_REPLIES} replies; the rest is read with
+     * {@link #listReplies}. A deleted comment that still has visible replies is served as a placeholder
+     * ({@code deleted = true}, no content, no author) so the thread keeps its place; hidden comments, and anything
+     * written by someone the reader has a block with, are filtered in SQL so the pages and counts stay exact.</p>
      *
      * <p>The scope check is the whole point of this method: the id arrives in the URL and
      * a student who guesses one from another school must not read what was written under
@@ -345,24 +394,91 @@ public class PostService {
                     .flatMap(scope -> requireVisible(postId, scope))
                     .flatMap(post -> requireNotBlocked(post, accountId))
                     .flatMapMany(visible -> commentRepository
-                            .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                                    postId, PageRequest.of(page - 1, limit))
+                            .findTopLevelFor(postId, accountId, limit, (long) (page - 1) * limit)
                             .collectList()
-                            .flatMapMany(comments -> {
-                                // One read for the distinct authors, not one per comment.
-                                List<Long> authors = comments.stream()
-                                        .map(PostComment::getAuthorAccountId).distinct().toList();
-                                return Flux.fromIterable(authors)
-                                        .filter(author -> !author.equals(accountId))
-                                        .filterWhen(author -> blockedAccounts.blockedBetween(accountId, author))
-                                        .collect(java.util.stream.Collectors.toSet())
-                                        .flatMapMany(blockedAuthors -> displayNames.briefsOf(authors)
-                                        .defaultIfEmpty(Map.of())
-                                        .flatMapMany(briefs -> Flux.fromIterable(comments)
-                                                .filter(comment -> !blockedAuthors.contains(comment.getAuthorAccountId()))
-                                                .map(comment -> toCommentResponse(
-                                                        comment, accountId, briefs.get(comment.getAuthorAccountId())))));
+                            .flatMapMany(tops -> {
+                                if (tops.isEmpty()) {
+                                    return Flux.empty();
+                                }
+                                List<Long> ids = tops.stream().map(PostComment::getId).toList();
+                                return Mono.zip(
+                                                commentRepository.findFirstRepliesFor(ids, accountId, PREVIEW_REPLIES).collectList(),
+                                                commentRepository.countRepliesFor(ids, accountId)
+                                                        .collectMap(PostCommentRepository.ReplyCount::parentId,
+                                                                PostCommentRepository.ReplyCount::total))
+                                        .flatMapMany(both -> {
+                                            List<PostComment> previews = both.getT1();
+                                            Map<Long, Long> counts = both.getT2();
+                                            List<Long> authors = java.util.stream.Stream.concat(
+                                                            tops.stream().filter(c -> c.getDeletedAt() == null),
+                                                            previews.stream())
+                                                    .map(PostComment::getAuthorAccountId).distinct().toList();
+                                            return displayNames.briefsOf(authors)
+                                                    .defaultIfEmpty(Map.of())
+                                                    .flatMapMany(briefs -> Flux.fromIterable(tops).map(top -> {
+                                                        List<PostCommentResponse> replies = previews.stream()
+                                                                .filter(r -> top.getId().equals(r.getParentCommentId()))
+                                                                .map(r -> toCommentResponse(r, accountId,
+                                                                        briefs.get(r.getAuthorAccountId()), 0L, List.of()))
+                                                                .toList();
+                                                        return toCommentResponse(top, accountId,
+                                                                briefs.get(top.getAuthorAccountId()),
+                                                                counts.getOrDefault(top.getId(), 0L), replies);
+                                                    }));
+                                        });
                             }));
+        });
+    }
+
+    /**
+     * One comment as the reader may see it, for deep links ({@code #comentario-ID}): a reply says which thread it
+     * hangs from through {@code parentCommentId}. Hidden, deleted, foreign or blocked-author comments (and replies
+     * under a hidden root) are the same 404 as one that does not exist.
+     */
+    public Mono<PostCommentResponse> getComment(Long postId, Long commentId, Long accountId) {
+        return scopeAuthorizer.scopeOf(accountId)
+                .flatMap(scope -> requireVisible(postId, scope))
+                .flatMap(post -> requireNotBlocked(post, accountId))
+                .flatMap(post -> commentRepository.findByIdAndPostIdAndDeletedAtIsNull(commentId, postId))
+                .filter(comment -> !Boolean.TRUE.equals(comment.getIsHidden()))
+                .switchIfEmpty(Mono.error(ApiException.notFound("Comment not found")))
+                .flatMap(comment -> blockedAccounts.blockedBetween(accountId, comment.getAuthorAccountId())
+                        .flatMap(blocked -> blocked
+                                ? Mono.<PostComment>error(ApiException.notFound("Comment not found"))
+                                : Mono.just(comment)))
+                .flatMap(comment -> comment.getParentCommentId() == null
+                        ? Mono.just(comment)
+                        : commentRepository.findById(comment.getParentCommentId())
+                                .filter(root -> !Boolean.TRUE.equals(root.getIsHidden()))
+                                .switchIfEmpty(Mono.error(ApiException.notFound("Comment not found")))
+                                .thenReturn(comment))
+                .flatMap(comment -> toCommentResponse(comment, accountId));
+    }
+
+    /**
+     * More replies of a top-level comment, oldest first, paginated like {@link #listComments}. The comment is
+     * served even when it was deleted (its replies outlive it), but not when a moderator hid it: that takes the
+     * whole thread down. Same 404 rules for the post as the listing.
+     */
+    public Flux<PostCommentResponse> listReplies(Long postId, Long commentId, Long accountId, int page, int limit) {
+        return Flux.defer(() -> {
+            validatePagination(page, limit);
+            return scopeAuthorizer.scopeOf(accountId)
+                    .flatMap(scope -> requireVisible(postId, scope))
+                    .flatMap(post -> requireNotBlocked(post, accountId))
+                    .flatMap(post -> commentRepository.findById(commentId)
+                            .filter(root -> postId.equals(root.getPostId()) && root.getParentCommentId() == null
+                                    && !Boolean.TRUE.equals(root.getIsHidden()))
+                            .switchIfEmpty(Mono.error(ApiException.notFound("Comment not found"))))
+                    .flatMapMany(root -> commentRepository
+                            .findRepliesFor(postId, root.getId(), accountId, limit, (long) (page - 1) * limit)
+                            .collectList()
+                            .flatMapMany(replies -> displayNames
+                                    .briefsOf(replies.stream().map(PostComment::getAuthorAccountId).distinct().toList())
+                                    .defaultIfEmpty(Map.of())
+                                    .flatMapMany(briefs -> Flux.fromIterable(replies)
+                                            .map(r -> toCommentResponse(r, accountId,
+                                                    briefs.get(r.getAuthorAccountId()), 0L, List.of())))));
         });
     }
 
@@ -379,7 +495,14 @@ public class PostService {
      * returns an empty Mono when there is no person behind the id, and mapping straight
      * over it would drop the row — a comment is not lost because we cannot name it.</p>
      */
-    private PostCommentResponse toCommentResponse(PostComment comment, Long readerAccountId, DisplayNameReader.Brief brief) {
+    private PostCommentResponse toCommentResponse(PostComment comment, Long readerAccountId, DisplayNameReader.Brief brief,
+                                                  long replyCount, List<PostCommentResponse> replies) {
+        if (comment.getDeletedAt() != null) {
+            // A deleted comment that survives only as the anchor of its replies: nothing of it is disclosed.
+            return new PostCommentResponse(comment.getId(), comment.getPostId(), null, null, false, false,
+                    comment.getCreatedAt(), comment.getUpdatedAt(), false, null, null, false,
+                    comment.getParentCommentId(), null, replyCount, replies, true);
+        }
         return new PostCommentResponse(
                 comment.getId(),
                 comment.getPostId(),
@@ -392,13 +515,24 @@ public class PostService {
                 comment.getAuthorAccountId().equals(readerAccountId),
                 brief == null ? null : brief.maskedName(),
                 brief == null ? null : brief.photo(),
-                comment.getEditedAt() != null);
+                comment.getEditedAt() != null,
+                comment.getParentCommentId(),
+                comment.getReplyToAccountId(),
+                replyCount,
+                replies,
+                false);
     }
 
     private Mono<PostCommentResponse> toCommentResponse(PostComment comment, Long readerAccountId) {
-        return displayNames.briefsOf(List.of(comment.getAuthorAccountId()))
-                .defaultIfEmpty(Map.of())
-                .map(briefs -> toCommentResponse(comment, readerAccountId, briefs.get(comment.getAuthorAccountId())));
+        Mono<Long> replyCount = comment.getParentCommentId() != null
+                ? Mono.just(0L)
+                : commentRepository.countRepliesFor(List.of(comment.getId()), readerAccountId)
+                        .map(PostCommentRepository.ReplyCount::total).next().defaultIfEmpty(0L);
+        return Mono.zip(
+                        displayNames.briefsOf(List.of(comment.getAuthorAccountId())).defaultIfEmpty(Map.of()),
+                        replyCount)
+                .map(both -> toCommentResponse(comment, readerAccountId,
+                        both.getT1().get(comment.getAuthorAccountId()), both.getT2(), List.of()));
     }
 
     /**
@@ -535,6 +669,9 @@ public class PostService {
                 .flatMap(post -> post.getAuthorAccountId().equals(accountId)
                         ? requireCommentTarget(postId, commentId)
                         : Mono.<PostComment>error(ApiException.forbidden("Only the author can accept an answer")))
+                .flatMap(target -> target.getParentCommentId() != null
+                        ? Mono.<PostComment>error(ApiException.badRequest("Only a top-level comment can be accepted as the answer"))
+                        : Mono.just(target))
                 .flatMap(target -> {
                     boolean accept = !Boolean.TRUE.equals(target.getIsAccepted());
                     return commentRepository.findByPostIdAndDeletedAtIsNull(postId)
@@ -691,8 +828,8 @@ public class PostService {
      * A comment accepted as the answer stays up while its acceptance stands — revoking the acceptance
      * is one tap away and is deliberately cheaper than guessing which revocation the author meant.
      *
-     * <p>Questions a comment has no answers: a comment has no replies in this schema, so deleting
-     * a comment never orphans a branch; the soft-delete is enough.</p>
+     * <p>The soft-delete is enough for a reply. A deleted top-level comment with visible replies stays in the listing
+     * as a «deleted» placeholder so its replies keep their thread; without replies it simply disappears.</p>
      */
     @Transactional
     public Mono<Void> deleteComment(Long postId, Long commentId, Long accountId, boolean admin) {
@@ -828,7 +965,7 @@ public class PostService {
 
     private Mono<PostResponse> mapToResponse(Post post, Long currentAccountId) {
         boolean hidden = scoreHidden(post, currentAccountId);
-        Mono<Long> commentCountMono = commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(post.getId());
+        Mono<Long> commentCountMono = commentRepository.countVisibleByPostId(post.getId());
         Mono<Boolean> hasReactedMono = reactionRepository.existsByPostIdAndAccountId(post.getId(), currentAccountId);
         Mono<List<ao.creativemode.kixi.feed.dto.attachment.AttachmentView>> attachmentsMono = attachments == null
                 ? Mono.just(List.of())

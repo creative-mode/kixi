@@ -100,6 +100,8 @@ class PostServiceTest {
         postService = new PostService(postRepository, feedRepository, reactionRepository,
                 commentRepository, displayNames, reportRepository, scopeAuthorizer,
                 rateLimiter, showcaseReader, institutionNames, blockedAccounts, clock);
+        lenient().when(commentRepository.findFirstRepliesFor(any(), anyLong(), anyInt())).thenReturn(Flux.empty());
+        lenient().when(commentRepository.countRepliesFor(any(), anyLong())).thenReturn(Flux.empty());
         lenient().when(blockedAccounts.blockedBetween(anyLong(), anyLong())).thenReturn(Mono.just(false));
         lenient().when(displayNames.maskedNameOf(anyLong()))
                 .thenAnswer(call -> Mono.just(maskedNameOf((Long) call.getArgument(0))));
@@ -200,7 +202,7 @@ class PostServiceTest {
         when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
         when(feedRepository.findFeed(eq(myScope()), eq(ACCOUNT_ID), isNull(), isNull(), isNull(), eq(10), eq(0L)))
                 .thenReturn(Flux.just(myPost()));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(POST_ID)).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(POST_ID, ACCOUNT_ID)).thenReturn(Mono.just(false));
 
         StepVerifier.create(postService.getFeed(ACCOUNT_ID, null, null, null, 1, 10))
@@ -256,9 +258,9 @@ class PostServiceTest {
         // The second post resolves its enrichment data slower than the first, so a
         // getFeed that merged results by completion order (flatMap) rather than by
         // request order (flatMapSequential) would show "second" before "first".
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(1L))
+        when(commentRepository.countVisibleByPostId(1L))
                 .thenReturn(Mono.just(0L).delayElement(java.time.Duration.ofMillis(50)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(2L)).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(2L)).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(anyLong(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         List<String> order = postService.getFeed(ACCOUNT_ID, null, null, null, 1, 10)
@@ -302,7 +304,7 @@ class PostServiceTest {
         when(scopeAuthorizer.classScope(ACCOUNT_ID, MY_CLASS_ID)).thenReturn(Mono.just(
                 new ClassScope(MY_CLASS_ID, MY_INSTITUTION_ID, MY_COURSE_ID, MY_SCHOOL_YEAR_ID)));
         when(postRepository.save(any(Post.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(any(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         StepVerifier.create(postService.createPost(ACCOUNT_ID, request))
@@ -350,7 +352,7 @@ class PostServiceTest {
                         "Exame", "12ª Classe", "Matemática", 90, "2025/2026", "A")));
         when(institutionNames.nameOf(MY_INSTITUTION_ID)).thenReturn(Mono.just("Colégio Kixi"));
         when(postRepository.save(any(Post.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(any(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         postService.createPost(ACCOUNT_ID, new PostRequest(PostType.SIMULATION, MY_CLASS_ID, null,
@@ -371,7 +373,7 @@ class PostServiceTest {
         when(scopeAuthorizer.scopeOf(OTHER_ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
         when(feedRepository.findFeed(eq(myScope()), any(), isNull(), isNull(), isNull(), anyInt(), anyLong()))
                 .thenReturn(Flux.just(post));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(anyLong(), anyLong())).thenReturn(Mono.just(false));
 
         var forClassmate = postService.getFeed(OTHER_ACCOUNT_ID, null, null, null, 1, 10)
@@ -399,7 +401,7 @@ class PostServiceTest {
                         "Exame", "12ª Classe", "Matemática", 90, "2025/2026", "A")));
         when(institutionNames.nameOf(MY_INSTITUTION_ID)).thenReturn(Mono.just("Colégio Kixi"));
         when(postRepository.save(any(Post.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(any(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         StepVerifier.create(postService.createPost(ACCOUNT_ID, request))
@@ -430,7 +432,7 @@ class PostServiceTest {
                 new SimulationShowcaseReader.Showcase(77L, "Exame", 10.0, 20.0, 5, 10, 600)));
         when(institutionNames.nameOf(MY_INSTITUTION_ID)).thenReturn(Mono.empty());
         when(postRepository.save(any(Post.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(any(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         StepVerifier.create(postService.createPost(ACCOUNT_ID,
@@ -517,8 +519,7 @@ class PostServiceTest {
         when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID))
                 .thenReturn(Mono.just(myPost()));
         when(commentRepository
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), any(Pageable.class)))
+                .findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
                 .thenReturn(Flux.just(
                         comment(1L, OTHER_ACCOUNT_ID, "Primeiro", 0),
                         comment(2L, ACCOUNT_ID, "Segundo", 1)));
@@ -539,8 +540,7 @@ class PostServiceTest {
         when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID))
                 .thenReturn(Mono.just(myPost()));
         when(commentRepository
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), any(Pageable.class)))
+                .findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
                 .thenReturn(Flux.just(
                         comment(1L, OTHER_ACCOUNT_ID, "Do colega", 0),
                         comment(2L, ACCOUNT_ID, "Meu", 1)));
@@ -565,8 +565,7 @@ class PostServiceTest {
                 .thenReturn(Mono.just(myPost()));
         when(displayNames.briefsOf(org.mockito.ArgumentMatchers.anyCollection())).thenReturn(Mono.just(java.util.Map.of()));
         when(commentRepository
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), any(Pageable.class)))
+                .findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
                 .thenReturn(Flux.just(comment(1L, OTHER_ACCOUNT_ID, "Sem perfil", 0)));
 
         List<PostCommentResponse> comments = postService
@@ -604,8 +603,7 @@ class PostServiceTest {
         when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID))
                 .thenReturn(Mono.just(myPost()));
         when(commentRepository
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), any(Pageable.class)))
+                .findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
                 .thenReturn(Flux.empty());
 
         postService.listComments(POST_ID, ACCOUNT_ID, 1, 20).collectList().block();
@@ -633,15 +631,13 @@ class PostServiceTest {
         when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID))
                 .thenReturn(Mono.just(myPost()));
         when(commentRepository
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), any(Pageable.class)))
+                .findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
                 .thenReturn(Flux.empty());
 
         postService.listComments(POST_ID, ACCOUNT_ID, 3, 10).collectList().block();
 
         verify(commentRepository)
-                .findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(
-                        eq(POST_ID), eq(PageRequest.of(2, 10)));
+                .findTopLevelFor(POST_ID, ACCOUNT_ID, 10, 20L);
     }
 
     @Test
@@ -1067,7 +1063,7 @@ class PostServiceTest {
         when(scopeAuthorizer.classScope(ACCOUNT_ID, MY_CLASS_ID)).thenReturn(Mono.just(
                 new ClassScope(MY_CLASS_ID, MY_INSTITUTION_ID, MY_COURSE_ID, MY_SCHOOL_YEAR_ID)));
         when(postRepository.save(any(Post.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(any())).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(any())).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(any(), eq(ACCOUNT_ID))).thenReturn(Mono.just(false));
 
         StepVerifier.create(postService.createPost(ACCOUNT_ID, request)).expectNextCount(1).verifyComplete();
@@ -1127,16 +1123,12 @@ class PostServiceTest {
     }
 
     @Test
-    void theCommentsOfSomeoneBlockedAreLeftOutOfTheThread() {
+    void theListingAsksForTheThreadAsTheReaderMayReadIt() {
         when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
         when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(myPost()));
         PostComment mine = myComment(false);
-        PostComment fromBlocked = myComment(false);
-        fromBlocked.setId(901L);
-        fromBlocked.setAuthorAccountId(OTHER_ACCOUNT_ID);
-        when(commentRepository.findByPostIdAndIsHiddenFalseAndDeletedAtIsNullOrderByCreatedAtAsc(eq(POST_ID), any(Pageable.class)))
-                .thenReturn(Flux.just(mine, fromBlocked));
-        when(blockedAccounts.blockedBetween(ACCOUNT_ID, OTHER_ACCOUNT_ID)).thenReturn(Mono.just(true));
+        when(commentRepository.findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
+                .thenReturn(Flux.just(mine));
 
         StepVerifier.create(postService.listComments(POST_ID, ACCOUNT_ID, 1, 10))
                 .assertNext(comment -> assertThat(comment.id()).isEqualTo(COMMENT_ID))
@@ -1176,7 +1168,7 @@ class PostServiceTest {
         Post post = myPost();
         when(postRepository.findByIdAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(post));
         when(postRepository.save(any(Post.class))).thenAnswer(call -> Mono.just(call.getArgument(0)));
-        when(commentRepository.countByPostIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(0L));
+        when(commentRepository.countVisibleByPostId(POST_ID)).thenReturn(Mono.just(0L));
         when(reactionRepository.existsByPostIdAndAccountId(POST_ID, ACCOUNT_ID)).thenReturn(Mono.just(false));
 
         PostResponse response = postService.editPost(POST_ID, ACCOUNT_ID,
@@ -1271,6 +1263,152 @@ class PostServiceTest {
         assertThat(response.edited()).isTrue();
         assertThat(response.content()).isEqualTo("Corrigido pelo autor");
         verify(commentRepository).save(argThat(c -> c.getEditedAt() != null));
+    }
+
+
+    // ── Respostas aninhadas ───────────────────────────────────────────────
+
+    private void visiblePostAndRateLimit() {
+        when(rateLimiter.check(ACCOUNT_ID)).thenReturn(Mono.empty());
+        when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
+        when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(myPost()));
+        lenient().when(commentRepository.save(any(PostComment.class))).thenAnswer(call -> {
+            PostComment saved = call.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(950L);
+            }
+            return Mono.just(saved);
+        });
+    }
+
+    @Test
+    void aReplyHangsFromTheCommentItAnswers() {
+        visiblePostAndRateLimit();
+        PostComment root = comment(COMMENT_ID, OTHER_ACCOUNT_ID, "Raiz", 0);
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(COMMENT_ID, POST_ID)).thenReturn(Mono.just(root));
+
+        PostCommentResponse reply = postService.addComment(POST_ID, ACCOUNT_ID,
+                new PostCommentRequest("  @Bruno S. Obrigado  ", COMMENT_ID)).block();
+
+        assertThat(reply.parentCommentId()).isEqualTo(COMMENT_ID);
+        assertThat(reply.replyToAccountId()).isEqualTo(OTHER_ACCOUNT_ID);
+        assertThat(reply.content()).isEqualTo("@Bruno S. Obrigado");
+        verify(rateLimiter).check(ACCOUNT_ID);
+    }
+
+    @Test
+    void answeringAReplyAttachesToTheRootAndRemembersWhoWasAnswered() {
+        visiblePostAndRateLimit();
+        PostComment root = comment(COMMENT_ID, ACCOUNT_ID, "Raiz", 0);
+        PostComment reply = comment(901L, OTHER_ACCOUNT_ID, "Resposta", 1);
+        reply.setParentCommentId(COMMENT_ID);
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(901L, POST_ID)).thenReturn(Mono.just(reply));
+        when(commentRepository.findById(COMMENT_ID)).thenReturn(Mono.just(root));
+
+        PostCommentResponse created = postService.addComment(POST_ID, ACCOUNT_ID,
+                new PostCommentRequest("@Bruno S. Concordo", 901L)).block();
+
+        assertThat(created.parentCommentId()).isEqualTo(COMMENT_ID);
+        assertThat(created.replyToAccountId()).isEqualTo(OTHER_ACCOUNT_ID);
+    }
+
+    @Test
+    void aHiddenOrForeignParentIsNotFound() {
+        visiblePostAndRateLimit();
+        PostComment hidden = comment(COMMENT_ID, OTHER_ACCOUNT_ID, "Escondido", 0);
+        hidden.setIsHidden(true);
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(COMMENT_ID, POST_ID)).thenReturn(Mono.just(hidden));
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(777L, POST_ID)).thenReturn(Mono.empty());
+
+        for (long parent : new long[] {COMMENT_ID, 777L}) {
+            StepVerifier.create(postService.addComment(POST_ID, ACCOUNT_ID, new PostCommentRequest("Olá", parent)))
+                    .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                            .isEqualTo(HttpStatus.NOT_FOUND))
+                    .verify();
+        }
+        verify(commentRepository, never()).save(any());
+    }
+
+    @Test
+    void aParentWrittenBySomeoneBlockedIsNotFound() {
+        visiblePostAndRateLimit();
+        PostComment root = comment(COMMENT_ID, OTHER_ACCOUNT_ID, "Raiz", 0);
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(COMMENT_ID, POST_ID)).thenReturn(Mono.just(root));
+        when(blockedAccounts.blockedBetween(ACCOUNT_ID, OTHER_ACCOUNT_ID)).thenReturn(Mono.just(true));
+
+        StepVerifier.create(postService.addComment(POST_ID, ACCOUNT_ID, new PostCommentRequest("Olá", COMMENT_ID)))
+                .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                        .isEqualTo(HttpStatus.NOT_FOUND))
+                .verify();
+    }
+
+    @Test
+    void theListingEmbedsReplyCountAndThePreviewAndBlanksADeletedParent() {
+        when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
+        when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(myPost()));
+        PostComment live = comment(1L, OTHER_ACCOUNT_ID, "Viva", 0);
+        PostComment gone = comment(2L, OTHER_ACCOUNT_ID, "Segredo", 1);
+        gone.markAsDeleted();
+        PostComment reply = comment(3L, ACCOUNT_ID, "Resposta", 2);
+        reply.setParentCommentId(2L);
+        when(commentRepository.findTopLevelFor(eq(POST_ID), eq(ACCOUNT_ID), anyInt(), anyLong()))
+                .thenReturn(Flux.just(live, gone));
+        when(commentRepository.findFirstRepliesFor(any(), eq(ACCOUNT_ID), eq(PostService.PREVIEW_REPLIES)))
+                .thenReturn(Flux.just(reply));
+        when(commentRepository.countRepliesFor(any(), eq(ACCOUNT_ID)))
+                .thenReturn(Flux.just(new PostCommentRepository.ReplyCount(2L, 5L)));
+
+        List<PostCommentResponse> out = postService.listComments(POST_ID, ACCOUNT_ID, 1, 10).collectList().block();
+
+        assertThat(out).hasSize(2);
+        assertThat(out.get(0).replyCount()).isZero();
+        assertThat(out.get(0).replies()).isEmpty();
+        PostCommentResponse placeholder = out.get(1);
+        assertThat(placeholder.deleted()).isTrue();
+        assertThat(placeholder.content()).isNull();
+        assertThat(placeholder.authorAccountId()).isNull();
+        assertThat(placeholder.displayName()).isNull();
+        assertThat(placeholder.replyCount()).isEqualTo(5L);
+        assertThat(placeholder.replies()).extracting(PostCommentResponse::content).containsExactly("Resposta");
+        assertThat(placeholder.replies().get(0).mine()).isTrue();
+    }
+
+    @Test
+    void repliesArePagedAndOnlyOfATopLevelCommentOfThisPost() {
+        when(scopeAuthorizer.scopeOf(ACCOUNT_ID)).thenReturn(Mono.just(myScope()));
+        when(postRepository.findByIdAndIsHiddenFalseAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(myPost()));
+        PostComment root = comment(COMMENT_ID, OTHER_ACCOUNT_ID, "Raiz", 0);
+        when(commentRepository.findById(COMMENT_ID)).thenReturn(Mono.just(root));
+        when(commentRepository.findRepliesFor(POST_ID, COMMENT_ID, ACCOUNT_ID, 5, 10L)).thenReturn(Flux.empty());
+
+        assertThat(postService.listReplies(POST_ID, COMMENT_ID, ACCOUNT_ID, 3, 5).collectList().block()).isEmpty();
+
+        PostComment reply = comment(901L, OTHER_ACCOUNT_ID, "Resposta", 1);
+        reply.setParentCommentId(COMMENT_ID);
+        when(commentRepository.findById(901L)).thenReturn(Mono.just(reply));
+        PostComment foreign = comment(902L, OTHER_ACCOUNT_ID, "Outro post", 1);
+        foreign.setPostId(POST_ID + 1);
+        when(commentRepository.findById(902L)).thenReturn(Mono.just(foreign));
+        for (long id : new long[] {901L, 902L}) {
+            StepVerifier.create(postService.listReplies(POST_ID, id, ACCOUNT_ID, 1, 5))
+                    .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                            .isEqualTo(HttpStatus.NOT_FOUND))
+                    .verify();
+        }
+    }
+
+    @Test
+    void onlyATopLevelCommentCanBeAccepted() {
+        Post post = myPost();
+        when(postRepository.findByIdAndDeletedAtIsNull(POST_ID)).thenReturn(Mono.just(post));
+        PostComment reply = comment(901L, OTHER_ACCOUNT_ID, "Resposta", 1);
+        reply.setParentCommentId(COMMENT_ID);
+        when(commentRepository.findByIdAndPostIdAndDeletedAtIsNull(901L, POST_ID)).thenReturn(Mono.just(reply));
+
+        StepVerifier.create(postService.acceptComment(POST_ID, 901L, ACCOUNT_ID))
+                .expectErrorSatisfies(error -> assertThat(((ApiException) error).getStatus())
+                        .isEqualTo(HttpStatus.BAD_REQUEST))
+                .verify();
     }
 
 }
