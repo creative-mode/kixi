@@ -78,6 +78,12 @@ public class PostController {
                 .flatMapMany(accountId -> postService.getFeed(accountId, schoolYearId, courseId, classId, page, limit));
     }
 
+    /** One post by id, for the «open the original» link of a share (kixi#700): same reach as reacting to it. */
+    @GetMapping("/{postId}")
+    public Mono<PostResponse> getPost(@PathVariable Long postId) {
+        return current.requiredAccountId().flatMap(accountId -> postService.getPost(postId, accountId));
+    }
+
     @GetMapping("/count")
     public Mono<Long> getFeedTotalCount(
             @RequestParam(required = false) Long schoolYearId,

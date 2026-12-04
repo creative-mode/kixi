@@ -152,7 +152,7 @@ Em produção o valor é `https://kixi.creativemode.ao` (uma origem exata, lida 
 
 ## Partilhar publicações (kixi#700)
 
-`POST /api/v1/feed/posts/{id}/shares` (`{comment?, classId?}`), `DELETE /api/v1/feed/posts/{id}/shares` e `GET /api/v1/feed/shares/received`: qualquer conta autenticada, como o resto do feed (`/api/v1/feed/**`); sem sessão, 401. O que decide é o serviço, não o papel:
+`POST /api/v1/feed/posts/{id}/shares` (`{comment?, classId?}`), `DELETE /api/v1/feed/posts/{id}/shares`, `GET /api/v1/feed/shares/received` e `GET /api/v1/feed/posts/{id}` (abrir o original): qualquer conta autenticada, como o resto do feed (`/api/v1/feed/**`); sem sessão, 401. O que decide é o serviço, não o papel:
 
 | Regra | Resposta |
 |---|---|
@@ -163,6 +163,7 @@ Em produção o valor é `https://kixi.creativemode.ao` (uma origem exata, lida 
 | Partilhar uma partilha ou uma citação | partilha-se o original (nunca há cadeias) |
 | Partilha simples repetida | 200 com a partilha que já existe (idempotente); a primeira é 201; citações podem ser várias |
 | Desfazer (`DELETE`) | 204, repetível; só apaga a partilha simples de quem pede; uma citação apaga-se como qualquer publicação |
+| `GET /feed/posts/{id}` | Mesmo alcance de reagir (âmbito ou `shared_publicly`), sem escondidas, apagadas nem bloqueados; uma partilha só a quem vê também o original; o resto é 404 |
 | Editar uma partilha ou citação, ou criá-la por `POST /feed/posts` com tipo `SHARE`/`QUOTE` | 409 / 400 |
 
 A partilha é uma linha de `posts` (tipo `share` ou `quote`, `shared_post_id`) na turma de quem partilha, nunca pública: o âmbito é o mais restrito dos dois. As listagens (`GET /feed/posts`, `/feed/recommended`) só a devolvem a quem também pode ver o original e que não esteja bloqueado com o autor dele. Com o original apagado, escondido ou denunciado, a partilha simples sai das listagens e a citação fica com `sharedPost.available = false` (só o id: nada do conteúdo sai). Denúncias, reações e comentários aplicam-se à partilha como a qualquer publicação; o ranking e a gamificação não contam publicações nem partilhas. Cobertura: `PostSharePostgresIntegrationTest`, `PostShareServiceTest`, `PostControllerHttpTest`.

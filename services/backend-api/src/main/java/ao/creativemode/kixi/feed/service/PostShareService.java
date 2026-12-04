@@ -219,6 +219,35 @@ public class PostShareService {
 
     // ---- reading ---------------------------------------------------------------------------------
 
+    /**
+     * A share read by its id is only for whoever could also see the original, with the same rule the listings apply in
+     * SQL: the original is out of reach or blocked with the reader (404), and a simple share of an original that is gone is
+     * 404 as well. A quote of a gone original is still readable, with the placeholder.
+     */
+    public Mono<Post> requireShareVisible(Post share, FeedScope scope, Long viewerAccountId) {
+        if (share.getSharedPostId() == null) {
+            return Mono.just(share);
+        }
+        return postRepository.findById(share.getSharedPostId())
+                .filter(original -> Boolean.TRUE.equals(original.getSharedPublicly()) || scope.covers(
+                        original.getInstitutionId(), original.getClassId(), original.getCourseId(), original.getSchoolYearId()))
+                .flatMap(original -> blockedAccounts.blockedBetween(viewerAccountId, original.getAuthorAccountId())
+                        .flatMap(blocked -> {
+                            if (blocked) {
+                                return Mono.<Post>empty();
+                            }
+                            if (PostType.QUOTE.getValue().equals(share.getType())) {
+                                return Mono.just(share);
+                            }
+                            return shareRepository.reportCount(original.getId()).flatMap(reports ->
+                                    original.isDeleted() || Boolean.TRUE.equals(original.getIsHidden())
+                                            || reports >= PostFeedRepository.SHARE_REPORT_LIMIT
+                                            ? Mono.<Post>empty() : Mono.just(share));
+                        }))
+                .switchIfEmpty(Mono.error(ApiException.notFound("Post not found")))
+                .thenReturn(share);
+    }
+
     /** What a post adds to its response: the counter, the viewer's own share and the embedded original. */
     public record Info(long shareCount, boolean sharedByMe, SharedPostView sharedPost) {
         public static final Info NONE = new Info(0, false, null);

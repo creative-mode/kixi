@@ -128,6 +128,19 @@ public class PostService {
         });
     }
 
+    /**
+     * One post by its id, for a link that opens it (kixi#700). The same reach as a reaction or a report: a post of the
+     * caller's school or one its author opened to all of Kixi; never a hidden or deleted one nor one by a blocked
+     * account, and a share only for whoever could also see its original. Anything else is the 404 of a post that is not there.
+     */
+    public Mono<PostResponse> getPost(Long postId, Long accountId) {
+        return scopeAuthorizer.scopeOf(accountId).defaultIfEmpty(FeedScope.NONE)
+                .flatMap(scope -> requireReactable(postId, scope)
+                        .flatMap(post -> requireNotBlocked(post, accountId))
+                        .flatMap(post -> shares == null ? Mono.just(post) : shares.requireShareVisible(post, scope, accountId)))
+                .flatMap(post -> mapToResponse(post, accountId));
+    }
+
     /** Total count of posts for the given scope, with the same server-side isolation as {@link #getFeed}. */
     public Mono<Long> getFeedTotalCount(Long accountId, Long schoolYearId, Long courseId, Long classId) {
         return scopeAuthorizer.scopeOf(accountId)

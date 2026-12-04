@@ -185,6 +185,36 @@ class PostSharePostgresIntegrationTest {
     }
 
     @Test
+    void aPostCanBeOpenedByIdOnlyByWhoCouldSeeIt() {
+        long original = createPost(authorToken, "Para abrir pelo link", false);
+        long open = createPost(authorToken, "Aberta a todo o Kixi", true);
+        AtomicLong share = new AtomicLong();
+        bearer(sharerToken).post().uri(sharesOf(original)).exchange().expectStatus().isCreated().expectBody()
+                .jsonPath("$.id").value(v -> share.set(((Number) v).longValue()));
+
+        bearer(classmateToken).get().uri("/api/v1/feed/posts/" + original).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.id").isEqualTo((int) original).jsonPath("$.shareCount").isEqualTo(1);
+        bearer(classmateToken).get().uri("/api/v1/feed/posts/" + share.get()).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.sharedPost.excerpt").isEqualTo("Para abrir pelo link");
+        bearer(otherSchoolToken).get().uri("/api/v1/feed/posts/" + original).exchange().expectStatus().isNotFound();
+        bearer(otherSchoolToken).get().uri("/api/v1/feed/posts/" + open).exchange().expectStatus().isOk();
+        bearer(otherSchoolToken).get().uri("/api/v1/feed/posts/9999999").exchange().expectStatus().isNotFound();
+
+        // A share planted in a class that cannot see its original never carries the original out.
+        sql("INSERT INTO posts (author_account_id, institution_id, school_year_id, course_id, class_id, type, content, "
+                + "is_auto_generated, is_hidden, shared_post_id, created_at, updated_at) VALUES (" + OTHER_COURSE_STUDENT
+                + ", " + INSTITUTION + ", " + OTHER_YEAR + ", " + OTHER_COURSE + ", " + CLASS_OTHER_COURSE
+                + ", 'share', '', false, false, " + original + ", now(), now())");
+        Long planted = database.sql("SELECT MAX(id) FROM posts WHERE author_account_id = " + OTHER_COURSE_STUDENT)
+                .map((row, meta) -> row.get(0, Long.class)).one().block(Duration.ofSeconds(10));
+        bearer(otherCourseToken).get().uri("/api/v1/feed/posts/" + planted).exchange().expectStatus().isNotFound();
+
+        bearer(authorToken).delete().uri("/api/v1/feed/posts/" + original).exchange().expectStatus().isNoContent();
+        bearer(classmateToken).get().uri("/api/v1/feed/posts/" + original).exchange().expectStatus().isNotFound();
+        bearer(classmateToken).get().uri("/api/v1/feed/posts/" + share.get()).exchange().expectStatus().isNotFound();
+    }
+
+    @Test
     void aQuoteCarriesTheCommentAndSeveralAreAllowed() {
         long original = createPost(authorToken, "Resolução do exercício 3", false);
 

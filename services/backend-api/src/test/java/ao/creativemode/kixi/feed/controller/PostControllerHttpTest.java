@@ -118,6 +118,16 @@ class PostControllerHttpTest {
     }
 
     @Test
+    void aPostIsReadByIdWithTheCallersAccount() {
+        when(service.getPost(9L, 42L)).thenReturn(Mono.just(post(9L)));
+        when(service.getPost(404L, 42L)).thenReturn(Mono.error(ApiException.notFound("Post not found")));
+        client.mutateWith(studentJwt()).get().uri("/api/v1/feed/posts/9").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.id").isEqualTo(9);
+        client.mutateWith(studentJwt()).get().uri("/api/v1/feed/posts/404").exchange().expectStatus().isNotFound();
+        client.get().uri("/api/v1/feed/posts/9").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
     void aShareRefusedByTheServiceKeepsItsStatus() {
         when(shareService.share(eq(9L), eq(42L), any(ShareRequest.class)))
                 .thenReturn(Mono.error(ApiException.notFound("Post not found")));
