@@ -158,6 +158,23 @@ class SimulationResultServiceTest {
     }
 
     @Test
+    void theResultSaysWhichRoomItCameFromAndNothingForAFreeSimulation() {
+        // Só uma prova de sala aguarda o professor; uma simulação livre é corrigida pela IA e o resultado é final.
+        givenAFinishedSimulationWithOneAnsweredQuestion();
+        StepVerifier.create(service.findResult(SIMULATION_ID, ACCOUNT_ID, false))
+                .assertNext(response -> assertThat(response.examRoomId()).isNull())
+                .verifyComplete();
+
+        Simulation inRoom = simulation(SimulationStatus.FINISHED);
+        inRoom.setExamRoomId(77L);
+        when(simulations.findByIdAndAccountIdAndDeletedAtIsNull(SIMULATION_ID, ACCOUNT_ID)).thenReturn(Mono.just(inRoom));
+        when(examRooms.answerKeyVisible(77L)).thenReturn(Mono.just(true));
+        StepVerifier.create(service.findResult(SIMULATION_ID, ACCOUNT_ID, false))
+                .assertNext(response -> assertThat(response.examRoomId()).isEqualTo(77L))
+                .verifyComplete();
+    }
+
+    @Test
     void aStudentResultInARunningRoomDoesNotExposeTheAnswerKey() {
         givenAFinishedSimulationWithOneAnsweredQuestion();
         Simulation simulation = simulation(SimulationStatus.FINISHED);

@@ -183,6 +183,7 @@ public class SimulationResultService {
             correction.correctedAt(),
             simulation.getTimeSpentSeconds(),
             simulation.getFinishedAt(),
+            simulation.getExamRoomId(),
             rendered
         );
     }
