@@ -21,6 +21,25 @@ import reactor.core.publisher.Mono;
 public interface StatementRepository extends R2dbcRepository<Statement, Long> {
 
     /**
+     * A student-publishable statement must have a complete answer key: every question that has active
+     * options must have an active correct option. Mirrors {@code AnalyticsSql.MISSING_KEY} and
+     * {@code QuestionRepository.findQuestionsWithoutCorrectOption()}; kept inline for derived-query
+     * replacement in student-visible lookups.
+     */
+    String ANSWER_KEY_COMPLETE = """
+        NOT EXISTS (
+            SELECT 1 FROM questions q
+            WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM question_options o
+                  WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+              AND NOT EXISTS (
+                  SELECT 1 FROM question_options o
+                  WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+        )
+        """;
+
+    /**
      * Find all active (non-deleted) statements
      */
     @Query("SELECT * FROM statements WHERE deleted_at IS NULL AND practice_owner_account_id IS NULL")
@@ -76,8 +95,26 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
     Mono<Statement> lockForShare(Long id);
 
     /**
-     * Find a visible active statement by ID.
+     * Find a visible active statement by ID. Student-facing: also requires a complete answer key,
+     * so statements missing gabarito/chave never leak through catalog/read/start paths (#690).
      */
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.id = :id
+          AND s.visible = TRUE
+          AND s.deleted_at IS NULL
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        """)
     Mono<Statement> findByIdAndVisibleTrueAndDeletedAtIsNull(Long id);
 
     /**
@@ -119,6 +156,24 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
      * title in the tutor's sources. This closes that gap by asking the same question
      * twice instead of asking it once and trusting the answer to still hold.</p>
      */
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.id IN (:ids)
+          AND s.visible = TRUE
+          AND s.deleted_at IS NULL
+          AND s.needs_review = FALSE
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        """)
     Flux<Statement> findAllByIdInAndVisibleTrueAndDeletedAtIsNullAndNeedsReviewFalse(Collection<Long> ids);
 
     /**
@@ -127,8 +182,24 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
     Mono<Statement> findByIdAndDeletedAtIsNotNull(Long id);
 
     /**
-     * Find all visible statements
+     * Find all visible statements. Student-facing: excludes statements missing answer key (#690).
      */
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.visible = TRUE
+          AND s.deleted_at IS NULL
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        """)
     Flux<Statement> findAllByVisibleTrueAndDeletedAtIsNull();
 
     /**
@@ -143,8 +214,25 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
     Flux<Statement> findAllBySchoolYearIdAndDeletedAtIsNull(Long schoolYearId);
 
     /**
-     * Find visible statements by school year.
+     * Find visible statements by school year. Student-facing: excludes missing answer key (#690).
      */
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.visible = TRUE
+          AND s.school_year_id = :schoolYearId
+          AND s.deleted_at IS NULL
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        """)
     Flux<Statement> findAllByVisibleTrueAndSchoolYearIdAndDeletedAtIsNull(Long schoolYearId);
 
     /**
@@ -154,8 +242,25 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
     Flux<Statement> findAllBySubjectIdAndDeletedAtIsNull(Long subjectId);
 
     /**
-     * Find visible statements by subject.
+     * Find visible statements by subject. Student-facing: excludes missing answer key (#690).
      */
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.visible = TRUE
+          AND s.subject_id = :subjectId
+          AND s.deleted_at IS NULL
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        """)
     Flux<Statement> findAllByVisibleTrueAndSubjectIdAndDeletedAtIsNull(Long subjectId);
 
     /**
@@ -251,9 +356,26 @@ public interface StatementRepository extends R2dbcRepository<Statement, Long> {
     Flux<Statement> searchByTitle(String searchTerm);
 
     /**
-     * Search only visible active statements by title.
+     * Search only visible active statements by title. Student-facing: excludes missing answer key (#690).
      */
-    @Query("SELECT * FROM statements WHERE visible = TRUE AND LOWER(title) LIKE LOWER(CONCAT('%', :searchTerm, '%')) AND deleted_at IS NULL ORDER BY created_at DESC")
+    @Query("""
+        SELECT * FROM statements s
+        WHERE s.visible = TRUE
+          AND LOWER(s.title) LIKE LOWER(CONCAT('%', :searchTerm, '%'))
+          AND s.deleted_at IS NULL
+          AND s.practice_owner_account_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM questions q
+              WHERE q.statement_id = s.id AND q.deleted_at IS NULL
+                AND EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM question_options o
+                    WHERE o.question_id = q.id AND o.deleted_at IS NULL AND o.is_correct = TRUE)
+          )
+        ORDER BY s.created_at DESC
+        """)
     Flux<Statement> searchVisibleByTitle(String searchTerm);
 
     /**
